@@ -73,6 +73,12 @@ pub struct RiderPartDraw {
     pub helmet_color: [f32; 4],
     pub helmet_accent: [f32; 4],
     pub frame_color: [f32; 4],
+    pub shorts_color: Option<[f32; 4]>,
+    pub skin_color: Option<[f32; 4]>,
+    pub hair_color: Option<[f32; 4]>,
+    pub shoe_main_color: Option<[f32; 4]>,
+    pub shoe_accent_color: Option<[f32; 4]>,
+    pub hide_helmet: bool,
     pub object_id: u32,
     pub skin_pose_r: [f32; 4],
     pub skin_pose_l: [f32; 4],
@@ -522,6 +528,12 @@ pub fn build_rider_draw_parts(
             helmet_color: profile.helmet_color,
             helmet_accent: profile.helmet_accent,
             frame_color: profile.frame_color,
+            shorts_color: None,
+            skin_color: None,
+            hair_color: None,
+            shoe_main_color: None,
+            shoe_accent_color: None,
+            hide_helmet: false,
             object_id: base_object_id + id_off,
             skin_pose_r,
             skin_pose_l,
@@ -786,6 +798,7 @@ pub enum AnimalSpecies {
     Sheep,
     Mulita,
     RamblaWalker,
+    RamblaSitter,
 }
 
 impl AnimalSpecies {
@@ -796,7 +809,7 @@ impl AnimalSpecies {
             AnimalSpecies::Cow => ModelId::Cow(v),
             AnimalSpecies::Sheep => ModelId::Sheep(v),
             AnimalSpecies::Mulita => ModelId::Mulita(v),
-            AnimalSpecies::RamblaWalker => ModelId::RamblaPedestrian(v),
+            AnimalSpecies::RamblaWalker | AnimalSpecies::RamblaSitter => ModelId::RiderTorso,
         }
     }
 
@@ -806,7 +819,7 @@ impl AnimalSpecies {
             AnimalSpecies::Cow => 4.0,
             AnimalSpecies::Sheep => 5.0,
             AnimalSpecies::Mulita => 6.0,
-            AnimalSpecies::RamblaWalker => 7.0,
+            AnimalSpecies::RamblaWalker | AnimalSpecies::RamblaSitter => 8.0,
         }
     }
 
@@ -817,6 +830,7 @@ impl AnimalSpecies {
             AnimalSpecies::Sheep => 0.78,
             AnimalSpecies::Mulita => 0.56,
             AnimalSpecies::RamblaWalker => 1.26,
+            AnimalSpecies::RamblaSitter => 0.0,
         }
     }
 
@@ -827,6 +841,7 @@ impl AnimalSpecies {
             AnimalSpecies::Sheep => 0.78,
             AnimalSpecies::Mulita => 0.32,
             AnimalSpecies::RamblaWalker => 1.32,
+            AnimalSpecies::RamblaSitter => 1.0,
         }
     }
 
@@ -836,7 +851,7 @@ impl AnimalSpecies {
             AnimalSpecies::Cow => 1.04,
             AnimalSpecies::Sheep => 1.04,
             AnimalSpecies::Mulita => 0.36,
-            AnimalSpecies::RamblaWalker => 0.12,
+            AnimalSpecies::RamblaWalker | AnimalSpecies::RamblaSitter => 0.12,
         }
     }
 
@@ -847,6 +862,7 @@ impl AnimalSpecies {
             AnimalSpecies::Sheep => 0.45,
             AnimalSpecies::Mulita => 0.52,
             AnimalSpecies::RamblaWalker => 0.38,
+            AnimalSpecies::RamblaSitter => 0.0,
         }
     }
 
@@ -856,7 +872,7 @@ impl AnimalSpecies {
             AnimalSpecies::Cow => 7.5,
             AnimalSpecies::Sheep => 6.5,
             AnimalSpecies::Mulita => 4.2,
-            AnimalSpecies::RamblaWalker => 240.0,
+            AnimalSpecies::RamblaWalker | AnimalSpecies::RamblaSitter => 240.0,
         }
     }
 }
@@ -929,7 +945,7 @@ pub fn spawn_biome_animals(biome: BiomeId, spline: &RouteSpline) -> Vec<DynamicA
         };
         animals.push(DynamicAnimal {
             species,
-            variant: variant % 4,
+            variant: variant % 8,
             home_dist_m: d,
             home_lat_m: lat_m,
             dist_m: d,
@@ -994,7 +1010,7 @@ pub fn spawn_biome_animals(biome: BiomeId, spline: &RouteSpline) -> Vec<DynamicA
                 } else {
                     -(road_hw + 2.60 + r1 * 1.45)
                 };
-                let var = (p_idx % 4) as u8;
+                let var = (p_idx % 8) as u8;
                 push_animal(
                     AnimalSpecies::RamblaWalker,
                     var,
@@ -1010,7 +1026,7 @@ pub fn spawn_biome_animals(biome: BiomeId, spline: &RouteSpline) -> Vec<DynamicA
                     let pair_lat = (base_lat + 0.72).min(road_hw + 5.55);
                     push_animal(
                         AnimalSpecies::RamblaWalker,
-                        ((p_idx + 1) % 4) as u8,
+                        ((p_idx + 1) % 8) as u8,
                         ped_d + 0.45,
                         pair_lat,
                         dir_yaw,
@@ -1022,6 +1038,54 @@ pub fn spawn_biome_animals(biome: BiomeId, spline: &RouteSpline) -> Vec<DynamicA
             }
             ped_d += 24.0 + animal_hash(p_idx * 89 + 11) * 18.0;
             p_idx += 1;
+        }
+
+        // 3. Bench-seated Rambla humans along the street-edge benches facing the sea (+s.right)
+        let mut b_d = 0.0_f32;
+        let mut b_idx = 0_u32;
+        while b_d < total {
+            if b_idx % 2 == 0 {
+                let bench_slot = b_idx / 2;
+                if bench_slot % 4 != 3 {
+                    let off_t1 = if bench_slot % 2 == 0 { -0.36_f32 } else { 0.15_f32 };
+                    let var1 = ((bench_slot * 3 + 1) % 8) as u8;
+                    let beh1 = if var1 % 2 == 1 {
+                        AnimalBehavior::EatingGrass
+                    } else {
+                        AnimalBehavior::Idle
+                    };
+                    push_animal(
+                        AnimalSpecies::RamblaSitter,
+                        var1,
+                        (b_d + off_t1).rem_euclid(total),
+                        road_hw + 0.98,
+                        std::f32::consts::FRAC_PI_2,
+                        1.00,
+                        beh1,
+                        7000 + bench_slot * 2,
+                    );
+                    if bench_slot % 2 == 0 {
+                        let var2 = ((var1 + 1) % 8) as u8;
+                        let beh2 = if var2 % 2 == 1 {
+                            AnimalBehavior::EatingGrass
+                        } else {
+                            AnimalBehavior::Idle
+                        };
+                        push_animal(
+                            AnimalSpecies::RamblaSitter,
+                            var2,
+                            (b_d + 0.38).rem_euclid(total),
+                            road_hw + 0.98,
+                            std::f32::consts::FRAC_PI_2,
+                            0.98,
+                            beh2,
+                            7001 + bench_slot * 2,
+                        );
+                    }
+                }
+            }
+            b_d += 9.5;
+            b_idx += 1;
         }
 
         return animals;
@@ -1159,7 +1223,16 @@ pub fn step_animals(
             let r_dur = animal_hash(seed.wrapping_add(17));
             let r_turn = animal_hash(seed.wrapping_add(53));
 
-            if a.species == AnimalSpecies::RamblaWalker {
+            if a.species == AnimalSpecies::RamblaSitter {
+                // Seated Rambla humans alternate between sipping mate and admiring the ocean / chatting
+                a.behavior = if (a.variant % 2 == 1) && r_state < 0.65 {
+                    AnimalBehavior::EatingGrass
+                } else {
+                    AnimalBehavior::Idle
+                };
+                a.state_timer_s = 3.5 + r_dur * 5.5;
+                a.target_rel_yaw = std::f32::consts::FRAC_PI_2;
+            } else if a.species == AnimalSpecies::RamblaWalker {
                 // Rambla pedestrians walk along the promenade (85% of the time) and occasionally pause to sip mate / look at the sea
                 a.behavior = if r_state < 0.85 {
                     AnimalBehavior::Walking
@@ -1242,7 +1315,10 @@ pub fn step_animals(
         a.rel_yaw = wrap_angle_pi(a.rel_yaw + yaw_err * (dt * turn_rate).min(1.0));
 
         // Advance world position & leg walk cycle phase when walking
-        if a.walk_weight > 0.015 {
+        if a.species == AnimalSpecies::RamblaSitter {
+            a.walk_weight = 0.0;
+            a.rel_yaw = std::f32::consts::FRAC_PI_2;
+        } else if a.walk_weight > 0.015 {
             let speed = a.species.walk_speed_mps() * a.walk_weight;
             let ds = speed * dt;
             let v_dist = ds * a.rel_yaw.cos();
@@ -1288,11 +1364,340 @@ pub fn step_animals(
     }
 }
 
+pub struct HumanPoseResult {
+    pub bone_mats: [Mat4; MAX_CYCLIST_BONES],
+    pub hip_y: f32,
+    pub hand_r_local: Vec3,
+    pub forearm_l_local: Vec3,
+    pub head_local_mouth: Vec3,
+}
+
+#[derive(Clone, Copy)]
+struct RamblaHumanPalette {
+    shirt_primary: [f32; 4],
+    shirt_secondary: [f32; 4],
+    shirt_accent: [f32; 4],
+    shorts: [f32; 4],
+    skin: [f32; 4],
+    hair: [f32; 4],
+    shoe_main: [f32; 4],
+    shoe_accent: [f32; 4],
+}
+
+fn rambla_human_palette(variant: u8) -> RamblaHumanPalette {
+    let palettes: [RamblaHumanPalette; 8] = [
+        // 0: Cream linen shirt + classic navy shorts + chestnut hair
+        RamblaHumanPalette {
+            shirt_primary: [0.92, 0.87, 0.77, 1.0],
+            shirt_secondary: [0.22, 0.36, 0.52, 1.0],
+            shirt_accent: [0.80, 0.39, 0.28, 1.0],
+            shorts: [0.16, 0.22, 0.32, 1.0],
+            skin: [0.88, 0.69, 0.54, 1.0],
+            hair: [0.28, 0.16, 0.09, 1.0],
+            shoe_main: [0.88, 0.86, 0.82, 1.0],
+            shoe_accent: [0.22, 0.36, 0.52, 1.0],
+        },
+        // 1: Terracotta polo + khaki shorts + dark brown hair (mate drinker)
+        RamblaHumanPalette {
+            shirt_primary: [0.79, 0.36, 0.26, 1.0],
+            shirt_secondary: [0.93, 0.86, 0.74, 1.0],
+            shirt_accent: [0.91, 0.74, 0.33, 1.0],
+            shorts: [0.64, 0.57, 0.44, 1.0],
+            skin: [0.83, 0.63, 0.48, 1.0],
+            hair: [0.16, 0.11, 0.08, 1.0],
+            shoe_main: [0.26, 0.23, 0.21, 1.0],
+            shoe_accent: [0.85, 0.82, 0.76, 1.0],
+        },
+        // 2: Sky-blue coastal tee + charcoal shorts + golden-brown hair
+        RamblaHumanPalette {
+            shirt_primary: [0.34, 0.60, 0.80, 1.0],
+            shirt_secondary: [0.94, 0.92, 0.86, 1.0],
+            shirt_accent: [0.22, 0.38, 0.55, 1.0],
+            shorts: [0.22, 0.24, 0.27, 1.0],
+            skin: [0.91, 0.74, 0.60, 1.0],
+            hair: [0.58, 0.42, 0.22, 1.0],
+            shoe_main: [0.91, 0.89, 0.85, 1.0],
+            shoe_accent: [0.34, 0.60, 0.80, 1.0],
+        },
+        // 3: Olive green shirt + sand shorts + black hair (mate drinker)
+        RamblaHumanPalette {
+            shirt_primary: [0.38, 0.49, 0.33, 1.0],
+            shirt_secondary: [0.76, 0.72, 0.58, 1.0],
+            shirt_accent: [0.85, 0.55, 0.25, 1.0],
+            shorts: [0.72, 0.65, 0.51, 1.0],
+            skin: [0.76, 0.56, 0.41, 1.0],
+            hair: [0.11, 0.09, 0.09, 1.0],
+            shoe_main: [0.34, 0.26, 0.20, 1.0],
+            shoe_accent: [0.86, 0.82, 0.75, 1.0],
+        },
+        // 4: Warm ochre sweater + slate denim shorts + silver-grey hair
+        RamblaHumanPalette {
+            shirt_primary: [0.87, 0.68, 0.28, 1.0],
+            shirt_secondary: [0.35, 0.39, 0.44, 1.0],
+            shirt_accent: [0.93, 0.89, 0.80, 1.0],
+            shorts: [0.24, 0.31, 0.40, 1.0],
+            skin: [0.87, 0.69, 0.56, 1.0],
+            hair: [0.66, 0.67, 0.69, 1.0],
+            shoe_main: [0.30, 0.32, 0.36, 1.0],
+            shoe_accent: [0.87, 0.68, 0.28, 1.0],
+        },
+        // 5: Marine navy + white collar + olive-tan skin + auburn hair (mate drinker)
+        RamblaHumanPalette {
+            shirt_primary: [0.20, 0.32, 0.49, 1.0],
+            shirt_secondary: [0.91, 0.89, 0.84, 1.0],
+            shirt_accent: [0.82, 0.34, 0.31, 1.0],
+            shorts: [0.58, 0.53, 0.44, 1.0],
+            skin: [0.80, 0.60, 0.45, 1.0],
+            hair: [0.42, 0.20, 0.11, 1.0],
+            shoe_main: [0.86, 0.85, 0.81, 1.0],
+            shoe_accent: [0.82, 0.34, 0.31, 1.0],
+        },
+        // 6: Sunset coral shirt + stone shorts + dark brown hair
+        RamblaHumanPalette {
+            shirt_primary: [0.85, 0.45, 0.38, 1.0],
+            shirt_secondary: [0.94, 0.87, 0.78, 1.0],
+            shirt_accent: [0.30, 0.47, 0.60, 1.0],
+            shorts: [0.50, 0.48, 0.44, 1.0],
+            skin: [0.89, 0.71, 0.57, 1.0],
+            hair: [0.22, 0.14, 0.10, 1.0],
+            shoe_main: [0.90, 0.88, 0.85, 1.0],
+            shoe_accent: [0.85, 0.45, 0.38, 1.0],
+        },
+        // 7: Slate-teal casual jacket + charcoal shorts + chestnut hair (mate drinker)
+        RamblaHumanPalette {
+            shirt_primary: [0.28, 0.48, 0.51, 1.0],
+            shirt_secondary: [0.84, 0.81, 0.73, 1.0],
+            shirt_accent: [0.89, 0.69, 0.30, 1.0],
+            shorts: [0.20, 0.22, 0.25, 1.0],
+            skin: [0.71, 0.51, 0.37, 1.0],
+            hair: [0.15, 0.10, 0.08, 1.0],
+            shoe_main: [0.24, 0.25, 0.28, 1.0],
+            shoe_accent: [0.84, 0.81, 0.73, 1.0],
+        },
+    ];
+    palettes[(variant as usize) % palettes.len()]
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_rambla_human_bones(
+    seated: bool,
+    has_mate: bool,
+    walk_phase: f32,
+    walk_weight: f32,
+    sip_weight: f32,
+    anim_time: f32,
+    head_yaw_extra: f32,
+    cyclist_skeleton: Option<&SkeletonInfo>,
+) -> HumanPoseResult {
+    let pivot_rot = |pivot: Vec3, rot: Mat4| -> Mat4 {
+        Mat4::from_translation(pivot) * rot * Mat4::from_translation(-pivot)
+    };
+    let get_bind = |name: &str, default_idx: usize, fallback: Vec3| -> (Option<usize>, Vec3) {
+        if let Some(skel) = cyclist_skeleton {
+            if let Some(i) = skel.bone_index(name) {
+                let p = skel.bind_positions.get(i).copied().unwrap_or(fallback);
+                return (Some(i), p);
+            }
+        }
+        (Some(default_idx), fallback)
+    };
+    let mut bone_mats = [Mat4::IDENTITY; MAX_CYCLIST_BONES];
+    let set_bone = |mats: &mut [Mat4; MAX_CYCLIST_BONES], idx: Option<usize>, m: Mat4| {
+        if let Some(i) = idx {
+            if i < MAX_CYCLIST_BONES {
+                mats[i] = m;
+            }
+        }
+    };
+
+    let (i_pelvis, _) = get_bind("Pelvis", 0, Vec3::ZERO);
+    let (i_spine, p_spine) = get_bind("Spine", 1, Vec3::new(0.0, 0.105, -0.030));
+    let (i_neck, p_neck) = get_bind("Neck", 2, Vec3::new(0.0, 0.415, -0.236));
+    let (i_head, p_head) = get_bind("Head", 3, Vec3::new(0.0, 0.478, -0.284));
+    let (i_th_r, p_th_r) = get_bind("Thigh_R", 13, Vec3::new(0.0816, 0.0, 0.0));
+    let (i_ca_r, p_ca_r) = get_bind("Calf_R", 14, Vec3::new(0.0836, -0.267, -0.337));
+    let (i_fo_r, p_fo_r) = get_bind("Foot_R", 15, Vec3::new(0.124, -0.6477, -0.198));
+    let (i_th_l, p_th_l) = get_bind("Thigh_L", 10, Vec3::new(-0.0816, 0.0, 0.0));
+    let (i_ca_l, p_ca_l) = get_bind("Calf_L", 11, Vec3::new(-0.0836, -0.267, -0.337));
+    let (i_fo_l, p_fo_l) = get_bind("Foot_L", 12, Vec3::new(-0.124, -0.6477, -0.198));
+    let (i_ua_r, p_ua_r) = get_bind("UpperArm_R", 7, Vec3::new(0.1376, 0.335, -0.195));
+    let (i_fa_r, p_fa_r) = get_bind("Forearm_R", 8, Vec3::new(0.172, 0.052, -0.356));
+    let (i_ha_r, p_ha_r) = get_bind("Hand_R", 9, Vec3::new(0.198, -0.062, -0.574));
+    let (i_ua_l, p_ua_l) = get_bind("UpperArm_L", 4, Vec3::new(-0.1376, 0.335, -0.195));
+    let (i_fa_l, p_fa_l) = get_bind("Forearm_L", 5, Vec3::new(-0.172, 0.052, -0.356));
+    let (i_ha_l, p_ha_l) = get_bind("Hand_L", 6, Vec3::new(-0.198, -0.062, -0.574));
+
+    let sip = if has_mate { sip_weight.clamp(0.0, 1.0) } else { 0.0 };
+    let breath = 0.012 * (anim_time * 2.1).sin();
+
+    let (hip_y, spine_pitch, spine_yaw, spine_roll, neck_pitch, head_pitch, head_yaw) = if seated {
+        (
+            0.530,
+            0.62 + breath,
+            0.03 * (anim_time * 0.7).sin(),
+            0.0,
+            -0.15,
+            -0.33 - 0.14 * sip,
+            head_yaw_extra * 0.65,
+        )
+    } else {
+        let ww = walk_weight.clamp(0.0, 1.0);
+        let stride_bob = (0.022 * walk_phase.sin().abs() - 0.014) * ww;
+        (
+            0.905 + stride_bob,
+            0.56 + breath + 0.02 * ww,
+            -0.055 * walk_phase.sin() * ww,
+            0.022 * walk_phase.cos() * ww,
+            -0.12,
+            -0.30 - 0.16 * sip,
+            head_yaw_extra * 0.55,
+        )
+    };
+
+    let m_pelvis = Mat4::IDENTITY;
+    let m_spine = pivot_rot(
+        p_spine,
+        Mat4::from_euler(glam::EulerRot::YXZ, spine_yaw, spine_pitch, spine_roll),
+    );
+    let m_neck = m_spine
+        * pivot_rot(
+            p_neck,
+            Mat4::from_euler(glam::EulerRot::YXZ, head_yaw * 0.4, neck_pitch, 0.0),
+        );
+    let m_head = m_neck
+        * pivot_rot(
+            p_head,
+            Mat4::from_euler(glam::EulerRot::YXZ, head_yaw * 0.6, head_pitch, 0.0),
+        );
+
+    // Legs: REST_TH = 0.90, REST_CA = -0.35, REST_FO = 0.0
+    let (th_r, ca_r, fo_r, th_l, ca_l, fo_l) = if seated {
+        (1.44, -0.14, 0.02, 1.46, -0.05, 0.02)
+    } else {
+        let ww = walk_weight.clamp(0.0, 1.0);
+        let leg_angles = |phase: f32| -> (f32, f32, f32) {
+            let th = 0.36 * phase.sin() * ww;
+            // Swing leg has cos(phase) < 0 -> bend knee backward (ca < th) so shoe clears pavement
+            let swing_lift = (-phase.cos()).max(0.0) * ww;
+            let ca = th - 0.58 * swing_lift - 0.08 * ww;
+            let fo = -0.14 * phase.cos() * ww;
+            (th, ca, fo)
+        };
+        let (tr, cr, fr) = leg_angles(walk_phase);
+        let (tl, cl, fl) = leg_angles(walk_phase + std::f32::consts::PI);
+        (tr, cr, fr, tl, cl, fl)
+    };
+
+    let d_th_r = th_r - 0.90;
+    let d_ca_r = ca_r - (-0.35);
+    let m_th_r = pivot_rot(p_th_r, Mat4::from_rotation_x(d_th_r));
+    let m_ca_r = m_th_r * pivot_rot(p_ca_r, Mat4::from_rotation_x(d_ca_r - d_th_r));
+    let m_fo_r = m_ca_r * pivot_rot(p_fo_r, Mat4::from_rotation_x(fo_r - d_ca_r));
+
+    let d_th_l = th_l - 0.90;
+    let d_ca_l = ca_l - (-0.35);
+    let m_th_l = pivot_rot(p_th_l, Mat4::from_rotation_x(d_th_l));
+    let m_ca_l = m_th_l * pivot_rot(p_ca_l, Mat4::from_rotation_x(d_ca_l - d_th_l));
+    let m_fo_l = m_ca_l * pivot_rot(p_fo_l, Mat4::from_rotation_x(fo_l - d_ca_l));
+
+    // Arms:
+    // Bind UpperArm points down-forward at +0.518 rad; Forearm has +0.571 rad bind elbow bend.
+    let (ua_r_pitch, ua_r_roll, fa_r_bend, fa_r_yaw, ua_l_pitch, ua_l_roll, fa_l_bend, fa_l_yaw) =
+        if has_mate {
+            // Left arm cradles the termo snugly against left ribs; right arm lifts the mate toward the mouth on sip!
+            (
+                0.18 + 0.78 * sip,
+                -0.12 - 0.08 * sip,
+                1.46 + 0.62 * sip,
+                0.46 + 0.24 * sip,
+                0.08,
+                0.14,
+                1.38,
+                -0.30,
+            )
+        } else if seated {
+            // Relaxed arms resting on thighs
+            (0.36, -0.06, 0.94, 0.22, 0.36, 0.06, 0.94, -0.22)
+        } else {
+            // Counter-phase natural walking arm swing
+            let ww = walk_weight.clamp(0.0, 1.0);
+            let sw_r = -0.32 * walk_phase.sin() * ww;
+            let sw_l = 0.32 * walk_phase.sin() * ww;
+            let eb_r = 0.24 + 0.16 * sw_r.max(0.0);
+            let eb_l = 0.24 + 0.16 * sw_l.max(0.0);
+            (sw_r, 0.04, eb_r, 0.06, sw_l, -0.04, eb_l, -0.06)
+        };
+
+    let m_ua_r = m_spine
+        * pivot_rot(
+            p_ua_r,
+            Mat4::from_euler(
+                glam::EulerRot::YXZ,
+                0.0,
+                ua_r_pitch - 0.518 - spine_pitch,
+                ua_r_roll,
+            ),
+        );
+    let m_fa_r = m_ua_r
+        * pivot_rot(
+            p_fa_r,
+            Mat4::from_euler(glam::EulerRot::YXZ, fa_r_yaw, fa_r_bend - 0.571, 0.0),
+        );
+    let m_ha_r = m_fa_r;
+
+    let m_ua_l = m_spine
+        * pivot_rot(
+            p_ua_l,
+            Mat4::from_euler(
+                glam::EulerRot::YXZ,
+                0.0,
+                ua_l_pitch - 0.518 - spine_pitch,
+                ua_l_roll,
+            ),
+        );
+    let m_fa_l = m_ua_l
+        * pivot_rot(
+            p_fa_l,
+            Mat4::from_euler(glam::EulerRot::YXZ, fa_l_yaw, fa_l_bend - 0.571, 0.0),
+        );
+    let m_ha_l = m_fa_l;
+
+    set_bone(&mut bone_mats, i_pelvis, m_pelvis);
+    set_bone(&mut bone_mats, i_spine, m_spine);
+    set_bone(&mut bone_mats, i_neck, m_neck);
+    set_bone(&mut bone_mats, i_head, m_head);
+    set_bone(&mut bone_mats, i_th_r, m_th_r);
+    set_bone(&mut bone_mats, i_ca_r, m_ca_r);
+    set_bone(&mut bone_mats, i_fo_r, m_fo_r);
+    set_bone(&mut bone_mats, i_th_l, m_th_l);
+    set_bone(&mut bone_mats, i_ca_l, m_ca_l);
+    set_bone(&mut bone_mats, i_fo_l, m_fo_l);
+    set_bone(&mut bone_mats, i_ua_r, m_ua_r);
+    set_bone(&mut bone_mats, i_fa_r, m_fa_r);
+    set_bone(&mut bone_mats, i_ha_r, m_ha_r);
+    set_bone(&mut bone_mats, i_ua_l, m_ua_l);
+    set_bone(&mut bone_mats, i_fa_l, m_fa_l);
+    set_bone(&mut bone_mats, i_ha_l, m_ha_l);
+
+    let hand_r_local = m_ha_r.transform_point3(p_ha_r + Vec3::new(-0.015, 0.015, -0.035));
+    let forearm_l_local = m_fa_l.transform_point3(p_fa_l.lerp(p_ha_l, 0.42));
+    let head_local_mouth = m_head.transform_point3(Vec3::new(0.0, 0.515, -0.390));
+
+    HumanPoseResult {
+        bone_mats,
+        hip_y,
+        hand_r_local,
+        forearm_l_local,
+        head_local_mouth,
+    }
+}
+
 pub fn build_animal_draw_parts(
     biome: BiomeId,
     spline: &RouteSpline,
     animals: &[DynamicAnimal],
     cam_pos: Vec3,
+    cyclist_skeleton: Option<&SkeletonInfo>,
     out: &mut Vec<RiderPartDraw>,
 ) {
     if animals.is_empty() {
@@ -1301,12 +1706,143 @@ pub fn build_animal_draw_parts(
     let road_hw = biome.road_half_width();
     let total = spline.total_length_m;
     let max_dist_sq = 185.0_f32 * 185.0_f32;
+    let max_human_dist_sq = 115.0_f32 * 115.0_f32;
 
     for (idx, a) in animals.iter().enumerate() {
+        let is_rambla_human = matches!(
+            a.species,
+            AnimalSpecies::RamblaWalker | AnimalSpecies::RamblaSitter
+        );
         let s_c = spline.sample(a.dist_m);
         let y_c = terrain_offset_y(biome, a.lat_m, a.dist_m, road_hw);
-        let pos_c = s_c.pos + s_c.right * a.lat_m + Vec3::Y * (y_c - 0.025);
-        if pos_c.distance_squared(cam_pos) > max_dist_sq {
+        let pos_c = if a.species == AnimalSpecies::RamblaSitter {
+            s_c.pos + s_c.right * (a.lat_m - 0.02) + Vec3::Y * 0.18
+        } else {
+            s_c.pos + s_c.right * a.lat_m + Vec3::Y * (y_c - if is_rambla_human { 0.005 } else { 0.025 })
+        };
+        let dist_sq = pos_c.distance_squared(cam_pos);
+        if dist_sq > if is_rambla_human { max_human_dist_sq } else { max_dist_sq } {
+            continue;
+        }
+
+        let t = a.anim_time + a.phase_seed;
+        let idle_head_yaw = 0.24 * (t * 0.85).sin() + 0.11 * (t * 1.9).cos();
+
+        if is_rambla_human {
+            let seated = a.species == AnimalSpecies::RamblaSitter;
+            let has_mate = (a.variant % 2 == 1) || (idx == 0 && !seated);
+            let sip_pulse = if has_mate {
+                let periodic = (0.5 + 0.5 * (t * 0.55).sin()).powf(4.0) * 0.85;
+                a.eat_weight.max(periodic)
+            } else {
+                0.0
+            };
+            let pose = compute_rambla_human_bones(
+                seated,
+                has_mate,
+                a.walk_phase,
+                a.walk_weight,
+                sip_pulse,
+                t,
+                idle_head_yaw,
+                cyclist_skeleton,
+            );
+            let fwd_3d = (s_c.tangent * a.rel_yaw.cos() + s_c.right * a.rel_yaw.sin()).normalize_or_zero();
+            let z_back = -fwd_3d;
+            let x_right = Vec3::Y.cross(z_back).normalize_or_zero();
+            let y_up = z_back.cross(x_right).normalize_or_zero();
+            let root_pos = pos_c + y_up * (pose.hip_y * a.scale);
+            let transform = Mat4::from_cols(
+                x_right.extend(0.0),
+                y_up.extend(0.0),
+                z_back.extend(0.0),
+                root_pos.extend(1.0),
+            ) * Mat4::from_scale(Vec3::splat(a.scale));
+
+            let pal = rambla_human_palette(a.variant);
+            let obj_id = 80 + ((idx as u32) % 96);
+            out.push(RiderPartDraw {
+                model: ModelId::RiderTorso,
+                transform,
+                jersey_primary: pal.shirt_primary,
+                jersey_secondary: pal.shirt_secondary,
+                jersey_accent: pal.shirt_accent,
+                helmet_color: [1.0; 4],
+                helmet_accent: [1.0; 4],
+                frame_color: [1.0; 4],
+                shorts_color: Some(pal.shorts),
+                skin_color: Some(pal.skin),
+                hair_color: Some(pal.hair),
+                shoe_main_color: Some(pal.shoe_main),
+                shoe_accent_color: Some(pal.shoe_accent),
+                hide_helmet: true,
+                object_id: obj_id,
+                skin_pose_r: [0.0, 0.0, 0.0, 8.0],
+                skin_pose_l: [0.0; 4],
+                bone_matrices: Some(pose.bone_mats),
+            });
+
+            if has_mate {
+                let upright_basis = Mat4::from_cols(
+                    x_right.extend(0.0),
+                    y_up.extend(0.0),
+                    z_back.extend(0.0),
+                    Vec3::ZERO.extend(1.0),
+                );
+                let mate_world = transform.transform_point3(pose.hand_r_local);
+                let mate_xform = Mat4::from_translation(mate_world)
+                    * upright_basis
+                    * Mat4::from_rotation_x(0.16 * sip_pulse)
+                    * Mat4::from_scale(Vec3::splat(a.scale));
+                out.push(RiderPartDraw {
+                    model: ModelId::RamblaMate,
+                    transform: mate_xform,
+                    jersey_primary: [1.0; 4],
+                    jersey_secondary: [1.0; 4],
+                    jersey_accent: [1.0; 4],
+                    helmet_color: [1.0; 4],
+                    helmet_accent: [1.0; 4],
+                    frame_color: [1.0; 4],
+                    shorts_color: None,
+                    skin_color: None,
+                    hair_color: None,
+                    shoe_main_color: None,
+                    shoe_accent_color: None,
+                    hide_helmet: false,
+                    object_id: obj_id,
+                    skin_pose_r: [0.0; 4],
+                    skin_pose_l: [0.0; 4],
+                    bone_matrices: None,
+                });
+
+                let termo_world = transform.transform_point3(pose.forearm_l_local)
+                    + x_right * (-0.025 * a.scale)
+                    + y_up * (0.020 * a.scale);
+                let termo_xform = Mat4::from_translation(termo_world)
+                    * upright_basis
+                    * Mat4::from_rotation_x(0.18)
+                    * Mat4::from_scale(Vec3::splat(a.scale));
+                out.push(RiderPartDraw {
+                    model: ModelId::RamblaTermo,
+                    transform: termo_xform,
+                    jersey_primary: [1.0; 4],
+                    jersey_secondary: [1.0; 4],
+                    jersey_accent: [1.0; 4],
+                    helmet_color: [1.0; 4],
+                    helmet_accent: [1.0; 4],
+                    frame_color: [1.0; 4],
+                    shorts_color: None,
+                    skin_color: None,
+                    hair_color: None,
+                    shoe_main_color: None,
+                    shoe_accent_color: None,
+                    hide_helmet: false,
+                    object_id: obj_id,
+                    skin_pose_r: [0.0; 4],
+                    skin_pose_l: [0.0; 4],
+                    bone_matrices: None,
+                });
+            }
             continue;
         }
 
@@ -1329,9 +1865,6 @@ pub fn build_animal_draw_parts(
             pos_c.extend(1.0),
         ) * Mat4::from_scale(Vec3::splat(a.scale));
 
-        let t = a.anim_time + a.phase_seed;
-        let idle_head_yaw = 0.24 * (t * 0.85).sin() + 0.11 * (t * 1.9).cos();
-
         out.push(RiderPartDraw {
             model: a.species.model_id(a.variant),
             transform,
@@ -1341,6 +1874,12 @@ pub fn build_animal_draw_parts(
             helmet_color: [1.0; 4],
             helmet_accent: [1.0; 4],
             frame_color: [1.0; 4],
+            shorts_color: None,
+            skin_color: None,
+            hair_color: None,
+            shoe_main_color: None,
+            shoe_accent_color: None,
+            hide_helmet: false,
             object_id: 80 + ((idx as u32) % 96),
             skin_pose_r: [
                 a.walk_phase,
@@ -1356,6 +1895,46 @@ pub fn build_animal_draw_parts(
             ],
             bone_matrices: None,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rambla_human_rig_poses_stand_sit_and_sip_cleanly() {
+        // 1. Standing pose plants feet near y=0 (foot joint at ~0.070 above ground -> sole at ~0.002)
+        let stand = compute_rambla_human_bones(false, false, 0.0, 0.0, 0.0, 0.0, 0.0, None);
+        let foot_r_world_y = stand.hip_y
+            + stand.bone_mats[15]
+                .transform_point3(Vec3::new(0.124, -0.6477, -0.198))
+                .y;
+        assert!(
+            (foot_r_world_y - 0.070).abs() < 0.02,
+            "standing ankle height should plant shoe sole on ground, got y={foot_r_world_y}"
+        );
+
+        // 2. Sipping brings right hand close to mouth compared to relaxed mate carry
+        let carry = compute_rambla_human_bones(false, true, 0.0, 0.0, 0.0, 0.0, 0.0, None);
+        let sip = compute_rambla_human_bones(false, true, 0.0, 0.0, 1.0, 0.0, 0.0, None);
+        let carry_dist = carry.hand_r_local.distance(carry.head_local_mouth);
+        let sip_dist = sip.hand_r_local.distance(sip.head_local_mouth);
+        assert!(
+            sip_dist < carry_dist && sip_dist < 0.25,
+            "sipping must bring mate near mouth (carry={carry_dist:.3}, sip={sip_dist:.3})"
+        );
+
+        // 3. Seated pose places feet cleanly on sidewalk and thighs forward on bench
+        let sit = compute_rambla_human_bones(true, true, 0.0, 0.0, 0.5, 1.0, 0.0, None);
+        let sit_foot_y = sit.hip_y
+            + sit.bone_mats[15]
+                .transform_point3(Vec3::new(0.124, -0.6477, -0.198))
+                .y;
+        assert!(
+            (sit_foot_y - 0.070).abs() < 0.03,
+            "seated ankle height should rest shoe sole on sidewalk, got y={sit_foot_y}"
+        );
     }
 }
 

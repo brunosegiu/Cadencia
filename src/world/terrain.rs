@@ -1179,38 +1179,8 @@ pub fn build_biome_world(biome: BiomeId, spline: &RouteSpline) -> StaticWorldGeo
                         true,
                     );
 
-                    // Place 1 or 2 seated pedestrians on ~75% of the benches (variants 1 & 3 are drinking mate!)
-                    let bench_slot = idx / 2;
-                    if bench_slot % 4 != 3 {
-                        let sitter_v1 = ((bench_slot * 3 + 1) % 4) as u8;
-                        let off_t1 = if bench_slot % 2 == 0 { -0.36_f32 } else { 0.15_f32 };
-                        push_prop(
-                            ModelId::RamblaSeated(sitter_v1),
-                            bench_pos + s.tangent * off_t1,
-                            yaw,
-                            Vec3::ONE,
-                            [1.0; 4],
-                            0.92,
-                            0.6,
-                            true,
-                        );
-                        // On every even bench, a second person sits beside them sharing mate & looking at the sea
-                        if bench_slot % 2 == 0 {
-                            let sitter_v2 = ((sitter_v1 + 1) % 4) as u8;
-                            push_prop(
-                                ModelId::RamblaSeated(sitter_v2),
-                                bench_pos + s.tangent * 0.38,
-                                yaw,
-                                Vec3::splat(0.98),
-                                [1.0; 4],
-                                0.92,
-                                0.6,
-                                true,
-                            );
-                        }
-                    }
-
                     // Curb-side Palm tree planted between benches along the street edge (matching the photo!)
+                    let bench_slot = idx / 2;
                     let palm_pos = s.pos + s.tangent * 4.75 + s.right * (road_hw + 0.95) + Vec3::Y * 0.16;
                     let is_tall_palm = (bench_slot % 3) != 2;
                     let (p_model, p_sc) = if is_tall_palm {

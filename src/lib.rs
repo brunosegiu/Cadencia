@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod hardware;
+pub mod lod;
 pub mod physics;
 pub mod renderer;
 pub mod ui;

@@ -199,6 +199,8 @@ pub enum ModelId {
     RamblaBuilding(u8),
     RamblaPedestrian(u8),
     RamblaSeated(u8),
+    RamblaMate,
+    RamblaTermo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,8 +212,12 @@ pub enum MaterialRole {
     JerseyAccent,
     Helmet,
     HelmetAccent,
+    HelmetDark,
     Shorts,
     Skin,
+    Hair,
+    ShoeMain,
+    ShoeAccent,
     Foliage,
     BuildingWall,
     WindowDark,
@@ -231,12 +237,34 @@ pub struct MeshSection {
 #[derive(Debug, Clone)]
 pub struct LoadedModel {
     pub sections: Vec<MeshSection>,
+    pub extra_lods: Vec<Vec<MeshSection>>,
     pub skeleton: Option<SkeletonInfo>,
     /// Half-diagonal of the model-space AABB, measured from `bounds_center`.
     pub bounding_radius: f32,
     /// Model-space AABB centre. Bounding spheres must be centred here, not at the model origin:
     /// e.g. the bike frame's origin is at road level while its handlebars sit 0.93 m up.
     pub bounds_center: Vec3,
+}
+
+impl LoadedModel {
+    pub fn triangle_count(&self) -> usize {
+        self.sections.iter().map(|s| s.indices.len() / 3).sum()
+    }
+
+    pub fn lod_count(&self) -> usize {
+        1 + self.extra_lods.len()
+    }
+
+    pub fn lod_sections(&self, lod: usize) -> &[MeshSection] {
+        if lod == 0 {
+            &self.sections
+        } else {
+            self.extra_lods
+                .get(lod - 1)
+                .map(Vec::as_slice)
+                .unwrap_or(&self.sections)
+        }
+    }
 }
 
 pub struct AssetBank {
@@ -254,7 +282,7 @@ fn classify_role(id: ModelId, mat_name: &str) -> (MaterialRole, u32) {
     } else if n.contains("jersey_accent") {
         (MaterialRole::JerseyAccent, 4)
     } else if n.contains("helmet_dark") {
-        (MaterialRole::Default, 4)
+        (MaterialRole::HelmetDark, 4)
     } else if n.contains("helmet_accent") {
         (MaterialRole::HelmetAccent, 4)
     } else if n.contains("helmet") {
@@ -263,6 +291,12 @@ fn classify_role(id: ModelId, mat_name: &str) -> (MaterialRole, u32) {
         (MaterialRole::Shorts, 4)
     } else if n.contains("skin") {
         (MaterialRole::Skin, 4)
+    } else if n.contains("hair") {
+        (MaterialRole::Hair, 4)
+    } else if n.contains("shoe_accent") {
+        (MaterialRole::ShoeAccent, 4)
+    } else if n.contains("shoe_main") {
+        (MaterialRole::ShoeMain, 4)
     } else if n.contains("foliage") || n.contains("frond") || n.contains("leaf") || n.contains("grass") {
         (MaterialRole::Foliage, 2)
     } else if n.contains("window") {
@@ -403,7 +437,15 @@ fn load_glb(id: ModelId, bytes: &[u8]) -> LoadedModel {
                     | MaterialRole::JerseyAccent
                     | MaterialRole::Helmet
                     | MaterialRole::HelmetAccent
-            );
+            ) || (id == ModelId::RiderTorso
+                && matches!(
+                    role,
+                    MaterialRole::Shorts
+                        | MaterialRole::Skin
+                        | MaterialRole::Hair
+                        | MaterialRole::ShoeMain
+                        | MaterialRole::ShoeAccent
+                ));
             let vert_color = if tintable_white { [1.0, 1.0, 1.0, 1.0] } else { color };
 
             let mut vertices = Vec::with_capacity(positions.len());
@@ -473,9 +515,132 @@ fn load_glb(id: ModelId, bytes: &[u8]) -> LoadedModel {
         (0.5, Vec3::ZERO)
     };
 
+    let extra_lods = crate::lod::build_model_lods(&sections, bounding_radius, bounds_center);
+
     LoadedModel {
         sections,
+        extra_lods,
         skeleton,
+        bounding_radius,
+        bounds_center,
+    }
+}
+
+/// Extracts a Blender-authored prop subset (e.g., mate+bombilla or termo) from an existing `.glb`,
+/// centers it around the grip primitive's AABB center, and rotates it around Y.
+fn load_glb_prop_extract(
+    id: ModelId,
+    bytes: &[u8],
+    mat_substrs: &[&str],
+    center_mat_substr: &str,
+    rot_y_rad: f32,
+) -> LoadedModel {
+    let gltf = gltf::Gltf::from_slice(bytes).expect("valid embedded GLB");
+    let blob = gltf.blob.as_deref();
+    let mut raw_sections: Vec<(String, Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, [f32; 4], MaterialRole, u32)> = Vec::new();
+    let mut grip_min = Vec3::splat(f32::MAX);
+    let mut grip_max = Vec3::splat(f32::MIN);
+
+    for mesh in gltf.meshes() {
+        for prim in mesh.primitives() {
+            let mat = prim.material();
+            let mat_name = mat.name().unwrap_or("");
+            let mat_lower = mat_name.to_ascii_lowercase();
+            if !mat_substrs.iter().any(|sub| mat_lower.contains(sub)) {
+                continue;
+            }
+            let reader = prim.reader(|buf| match buf.source() {
+                gltf::buffer::Source::Bin => blob,
+                gltf::buffer::Source::Uri(_) => None,
+            });
+            let Some(pos_iter) = reader.read_positions() else {
+                continue;
+            };
+            let positions: Vec<[f32; 3]> = pos_iter.collect();
+            let normals: Vec<[f32; 3]> = if let Some(n_iter) = reader.read_normals() {
+                n_iter.collect()
+            } else {
+                vec![[0.0, 1.0, 0.0]; positions.len()]
+            };
+            let uvs: Vec<[f32; 2]> = if let Some(uv_iter) = reader.read_tex_coords(0) {
+                uv_iter.into_f32().collect()
+            } else {
+                vec![[0.0, 0.0]; positions.len()]
+            };
+            let indices: Vec<u32> = if let Some(idx_iter) = reader.read_indices() {
+                idx_iter.into_u32().collect()
+            } else {
+                (0..positions.len() as u32).collect()
+            };
+            if mat_lower.contains(center_mat_substr) {
+                for &p in &positions {
+                    let v = Vec3::from(p);
+                    grip_min = grip_min.min(v);
+                    grip_max = grip_max.max(v);
+                }
+            }
+            let pbr = mat.pbr_metallic_roughness().base_color_factor();
+            let color = [
+                linear_to_srgb_ch(pbr[0]),
+                linear_to_srgb_ch(pbr[1]),
+                linear_to_srgb_ch(pbr[2]),
+                pbr[3],
+            ];
+            let (role, material_type) = classify_role(id, mat_name);
+            raw_sections.push((mat_lower, positions, normals, uvs, indices, color, role, material_type));
+        }
+    }
+
+    let grip_center = if grip_min.x <= grip_max.x {
+        0.5 * (grip_min + grip_max)
+    } else {
+        Vec3::ZERO
+    };
+    let rot = glam::Quat::from_rotation_y(rot_y_rad);
+    let mut sections = Vec::with_capacity(raw_sections.len());
+    let mut min_pt = Vec3::splat(f32::MAX);
+    let mut max_pt = Vec3::splat(f32::MIN);
+
+    for (_name, positions, normals, uvs, indices, color, role, material_type) in raw_sections {
+        let mut vertices = Vec::with_capacity(positions.len());
+        let mut sec_min = Vec3::splat(f32::MAX);
+        let mut sec_max = Vec3::splat(f32::MIN);
+        for i in 0..positions.len() {
+            let p = rot * (Vec3::from(positions[i]) - grip_center);
+            let n = (rot * Vec3::from(normals[i])).normalize_or_zero();
+            sec_min = sec_min.min(p);
+            sec_max = sec_max.max(p);
+            min_pt = min_pt.min(p);
+            max_pt = max_pt.max(p);
+            vertices.push(SceneVertex::new(p.into(), n.into(), uvs[i], color, material_type));
+        }
+        let skin_weights = vec![SkinWeightVertex::default(); vertices.len()];
+        let (bounds_center, bounds_half_extents) = if sec_min.x <= sec_max.x {
+            (0.5 * (sec_min + sec_max), (0.5 * (sec_max - sec_min)).max(Vec3::splat(0.01)))
+        } else {
+            (Vec3::ZERO, Vec3::splat(0.05))
+        };
+        sections.push(MeshSection {
+            vertices,
+            skin_weights,
+            indices,
+            role,
+            base_color: color,
+            bounds_center,
+            bounds_half_extents,
+        });
+    }
+
+    let (bounding_radius, bounds_center) = if min_pt.x <= max_pt.x {
+        ((0.5 * (max_pt - min_pt)).length().max(0.05), 0.5 * (min_pt + max_pt))
+    } else {
+        (0.1, Vec3::ZERO)
+    };
+
+    LoadedModel {
+        sections,
+        extra_lods: Vec::new(),
+        skeleton: None,
         bounding_radius,
         bounds_center,
     }
@@ -686,6 +851,27 @@ impl AssetBank {
         for &(id, bytes) in entries {
             models.insert(id, load_glb(id, bytes));
         }
+        let rambla_seated_bytes = include_bytes!("../assets/models/rambla_seated_1.glb");
+        models.insert(
+            ModelId::RamblaMate,
+            load_glb_prop_extract(
+                ModelId::RamblaMate,
+                rambla_seated_bytes,
+                &["mate", "bombilla"],
+                "mate",
+                std::f32::consts::FRAC_PI_2,
+            ),
+        );
+        models.insert(
+            ModelId::RamblaTermo,
+            load_glb_prop_extract(
+                ModelId::RamblaTermo,
+                rambla_seated_bytes,
+                &["termo"],
+                "termo",
+                std::f32::consts::FRAC_PI_2,
+            ),
+        );
         Self { models }
     }
 

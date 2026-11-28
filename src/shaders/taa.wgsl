@@ -123,8 +123,8 @@ fn fs_taa(in: TaaOut) -> TaaFragOut {
     var resolved_rgb = c11.rgb;
 
     if (taa.taa_params.x > 0.5) {
-        // 1. 3x3 Neighborhood & Closest-Depth Velocity Dilation
-        var min_d_ndc = 1.0;
+        // 1. 3x3 Neighborhood & Closest-Depth Velocity Dilation (Reversed-Z: larger depth is closer)
+        var closest_d_ndc = 0.0;
         var closest_coord = p;
         var m1 = vec3<f32>(0.0);
         var m2 = vec3<f32>(0.0);
@@ -152,8 +152,8 @@ fn fs_taa(in: TaaOut) -> TaaFragOut {
                 n_max = max(n_max, ycc);
 
                 let d_sample = textureLoad(hw_depth_tex, sc, 0);
-                if (d_sample < min_d_ndc) {
-                    min_d_ndc = d_sample;
+                if (d_sample > closest_d_ndc) {
+                    closest_d_ndc = d_sample;
                     closest_coord = sc;
                 }
             }
@@ -162,7 +162,7 @@ fn fs_taa(in: TaaOut) -> TaaFragOut {
         // 2. Reconstruct 3D world position at closest depth & project to previous unjittered frame
         // Remove this frame's sub-pixel jitter before reconstructing with the unjittered inverse VP
         let c_uv = (vec2<f32>(closest_coord) + vec2<f32>(0.5, 0.5)) * taa.screen_params.zw - taa.jitter_params.xy;
-        let c_ndc = vec4<f32>(c_uv.x * 2.0 - 1.0, (1.0 - c_uv.y) * 2.0 - 1.0, min_d_ndc, 1.0);
+        let c_ndc = vec4<f32>(c_uv.x * 2.0 - 1.0, (1.0 - c_uv.y) * 2.0 - 1.0, closest_d_ndc, 1.0);
         let world_h = taa.inv_view_proj * c_ndc;
         let world_pos = world_h.xyz / max(abs(world_h.w), 1e-6);
         let prev_clip = taa.prev_view_proj * vec4<f32>(world_pos, 1.0);

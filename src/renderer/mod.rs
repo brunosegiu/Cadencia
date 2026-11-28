@@ -27,8 +27,8 @@ pub const BUCKET_SKINNED: usize = 3;
 pub const BUCKET_WATER: usize = 4;
 pub const NUM_MATERIAL_BUCKETS: usize = 5;
 pub const NUM_DRAW_COUNT_SLOTS: usize = NUM_MATERIAL_BUCKETS + NUM_SHADOW_CASCADES; // 5 G-Buffer buckets + 3 CSM cascades
-pub const MAX_SKINNED_VERTS: usize = 524288;
-pub const MAX_SKIN_JOBS: usize = 512;
+pub const MAX_SKINNED_VERTS: usize = 1_048_576;
+pub const MAX_SKIN_JOBS: usize = 1024;
 pub const MAX_SKIN_BONES: usize = 2048;
 pub const MAX_INDIRECT_COMMANDS: usize = 16384;
 pub const MAX_TOTAL_INDIRECT_SLOTS: usize = MAX_INDIRECT_COMMANDS * (1 + NUM_SHADOW_CASCADES);
@@ -65,6 +65,24 @@ pub fn compute_csm_cascade_vp(center: Vec3, shadow_sun_dir: Vec3, r_ortho: f32) 
     let light_proj =
         Mat4::orthographic_rh(-r_ortho, r_ortho, -r_ortho, r_ortho, 1.5, z_back + z_front);
     light_proj * light_view
+}
+
+/// Right-handed finite Reversed-Z perspective projection for WebGPU `[0, 1]` NDC depth:
+/// maps `z = -z_near` to `z_ndc = 1.0` and `z = -z_far` to `z_ndc = 0.0`.
+pub fn perspective_reverse_z_rh(
+    fov_y_radians: f32,
+    aspect_ratio: f32,
+    z_near: f32,
+    z_far: f32,
+) -> Mat4 {
+    let f = 1.0 / (0.5 * fov_y_radians).tan();
+    let k = z_near / (z_far - z_near);
+    Mat4::from_cols(
+        glam::Vec4::new(f / aspect_ratio, 0.0, 0.0, 0.0),
+        glam::Vec4::new(0.0, f, 0.0, 0.0),
+        glam::Vec4::new(0.0, 0.0, k, -1.0),
+        glam::Vec4::new(0.0, 0.0, k * z_far, 0.0),
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -239,14 +257,67 @@ pub struct MultiPassCullUniforms {
 pub struct GpuDrawDesc {
     pub pos_radius: [f32; 4],
     pub aabb_half: [f32; 4],
-    pub index_count: u32,
-    pub first_index: u32,
-    pub base_vertex: i32,
+    pub lod_index_count: [u32; 4],
+    pub lod_first_index: [u32; 4],
+    pub lod_base_vertex: [i32; 4],
+    pub lod_distances: [f32; 4], // [lod1_dist_m, lod2_dist_m, 0.0, 0.0]; <= 0.0 => always LOD 0
     pub object_idx: u32,
     pub flags: u32,           // bits 0..6: sector_id (0..126 or 127), bit 8: cast_shadow, bit 9: is_sector_surface, bits 16..31: rep_caster_cm
     pub material_bucket: u32, // 0=Road, 1=Terrain, 2=Prop, 3=Skinned, 4=Water
     pub _pad0: u32,
-    pub _pad1: u32,
+}
+
+impl GpuDrawDesc {
+    #[allow(clippy::too_many_arguments)]
+    pub fn single_lod(
+        pos_radius: [f32; 4],
+        aabb_half: [f32; 4],
+        index_count: u32,
+        first_index: u32,
+        base_vertex: i32,
+        object_idx: u32,
+        flags: u32,
+        material_bucket: u32,
+    ) -> Self {
+        Self {
+            pos_radius,
+            aabb_half,
+            lod_index_count: [index_count, index_count, index_count, 0],
+            lod_first_index: [first_index, first_index, first_index, 0],
+            lod_base_vertex: [base_vertex, base_vertex, base_vertex, 0],
+            lod_distances: [0.0; 4],
+            object_idx,
+            flags,
+            material_bucket,
+            _pad0: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn multi_lod(
+        pos_radius: [f32; 4],
+        aabb_half: [f32; 4],
+        lod_index_count: [u32; 3],
+        lod_first_index: [u32; 3],
+        lod_base_vertex: [i32; 3],
+        lod_distances: [f32; 2],
+        object_idx: u32,
+        flags: u32,
+        material_bucket: u32,
+    ) -> Self {
+        Self {
+            pos_radius,
+            aabb_half,
+            lod_index_count: [lod_index_count[0], lod_index_count[1], lod_index_count[2], 0],
+            lod_first_index: [lod_first_index[0], lod_first_index[1], lod_first_index[2], 0],
+            lod_base_vertex: [lod_base_vertex[0], lod_base_vertex[1], lod_base_vertex[2], 0],
+            lod_distances: [lod_distances[0], lod_distances[1], 0.0, 0.0],
+            object_idx,
+            flags,
+            material_bucket,
+            _pad0: 0,
+        }
+    }
 }
 
 #[repr(C)]
@@ -260,7 +331,8 @@ pub struct DrawIndexedIndirectCmd {
 }
 
 const _: () = assert!(std::mem::size_of::<ObjectData>() == 160);
-const _: () = assert!(std::mem::size_of::<GpuDrawDesc>() == 64);
+const _: () = assert!(std::mem::size_of::<GpuDrawDesc>() == 112);
+const _: () = assert!(std::mem::size_of::<GpuDrawDesc>() % 16 == 0);
 const _: () = assert!(std::mem::size_of::<DrawIndexedIndirectCmd>() == 20);
 const _: () = assert!(std::mem::size_of::<MultiPassCullUniforms>() == 656);
 const _: () = assert!(std::mem::size_of::<MultiPassCullUniforms>() % 16 == 0);
@@ -342,8 +414,23 @@ struct GpuMeshSection {
 }
 
 struct GpuModel {
-    sections: Vec<GpuMeshSection>,
+    lods: Vec<Vec<GpuMeshSection>>,
+    bounds_center: Vec3,
+    bounds_half_extents: Vec3,
     bounding_radius: f32,
+}
+
+impl GpuModel {
+    fn lod_count(&self) -> usize {
+        self.lods.len()
+    }
+
+    fn lod_sections(&self, lod: usize) -> &[GpuMeshSection] {
+        self.lods
+            .get(lod)
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| self.lods.first().map(Vec::as_slice).unwrap_or(&[]))
+    }
 }
 
 struct GpuWorldOffsets {
@@ -502,37 +589,58 @@ impl LigneClaireRenderer {
             .and_then(|m| m.skeleton.clone());
 
         for (&id, model) in &assets.models {
-            let mut gpu_secs = Vec::new();
+            let mut m_min = Vec3::splat(f32::MAX);
+            let mut m_max = Vec3::splat(f32::MIN);
             for sec in &model.sections {
                 if sec.vertices.is_empty() || sec.indices.is_empty() {
                     continue;
                 }
-                let base_vertex = static_model_verts.len() as i32;
-                let skin_src_offset = static_model_verts.len() as u32;
-                let vertex_count = sec.vertices.len() as u32;
-                let first_index = static_model_indices.len() as u32;
-                let index_count = sec.indices.len() as u32;
+                m_min = m_min.min(sec.bounds_center - sec.bounds_half_extents);
+                m_max = m_max.max(sec.bounds_center + sec.bounds_half_extents);
+            }
+            let (bounds_center, bounds_half_extents) = if m_min.x <= m_max.x {
+                (0.5 * (m_min + m_max), (0.5 * (m_max - m_min)).max(Vec3::splat(0.05)))
+            } else {
+                (model.bounds_center, Vec3::splat(model.bounding_radius.max(0.05)))
+            };
 
-                static_model_verts.extend_from_slice(&sec.vertices);
-                static_model_weights.extend_from_slice(&sec.skin_weights);
-                static_model_indices.extend_from_slice(&sec.indices);
+            let mut lods = Vec::with_capacity(model.lod_count());
+            for lod_idx in 0..model.lod_count() {
+                let mut gpu_secs = Vec::new();
+                for sec in model.lod_sections(lod_idx) {
+                    if sec.vertices.is_empty() || sec.indices.is_empty() {
+                        continue;
+                    }
+                    let base_vertex = static_model_verts.len() as i32;
+                    let skin_src_offset = static_model_verts.len() as u32;
+                    let vertex_count = sec.vertices.len() as u32;
+                    let first_index = static_model_indices.len() as u32;
+                    let index_count = sec.indices.len() as u32;
 
-                gpu_secs.push(GpuMeshSection {
-                    base_vertex,
-                    first_index,
-                    index_count,
-                    vertex_count,
-                    skin_src_offset,
-                    role: sec.role,
-                    base_color: sec.base_color,
-                    bounds_center: sec.bounds_center,
-                    bounds_half_extents: sec.bounds_half_extents,
-                });
+                    static_model_verts.extend_from_slice(&sec.vertices);
+                    static_model_weights.extend_from_slice(&sec.skin_weights);
+                    static_model_indices.extend_from_slice(&sec.indices);
+
+                    gpu_secs.push(GpuMeshSection {
+                        base_vertex,
+                        first_index,
+                        index_count,
+                        vertex_count,
+                        skin_src_offset,
+                        role: sec.role,
+                        base_color: sec.base_color,
+                        bounds_center: sec.bounds_center,
+                        bounds_half_extents: sec.bounds_half_extents,
+                    });
+                }
+                lods.push(gpu_secs);
             }
             models.insert(
                 id,
                 GpuModel {
-                    sections: gpu_secs,
+                    lods,
+                    bounds_center,
+                    bounds_half_extents,
                     bounding_radius: model.bounding_radius,
                 },
             );
@@ -1193,7 +1301,7 @@ impl LigneClaireRenderer {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -1227,7 +1335,7 @@ impl LigneClaireRenderer {
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
                         depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                         stencil: wgpu::StencilState::default(),
                         bias: wgpu::DepthBiasState::default(),
                     }),
@@ -1768,53 +1876,73 @@ impl LigneClaireRenderer {
             let sec_flag = (sid as u32) | 512u32; // bit 9 = is_sector_surface
             let sec_half = ((sec.aabb_max - sec.aabb_min) * 0.5).max(Vec3::splat(0.1));
             if sec.road_index_count > 0 && static_draw_descs.len() < MAX_INDIRECT_COMMANDS {
-                static_draw_descs.push(GpuDrawDesc {
-                    pos_radius: [sec.center.x, sec.center.y, sec.center.z, sec.bounding_radius],
-                    aabb_half: [sec_half.x, sec_half.y, sec_half.z, 0.0],
-                    index_count: sec.road_index_count,
-                    first_index: road_first_index + sec.road_index_offset,
-                    base_vertex: road_base_vertex,
-                    object_idx: 0,
-                    flags: sec_flag,
-                    material_bucket: BUCKET_ROAD as u32,
-                    _pad0: 0,
-                    _pad1: 0,
-                });
+                static_draw_descs.push(GpuDrawDesc::single_lod(
+                    [sec.center.x, sec.center.y, sec.center.z, sec.bounding_radius],
+                    [sec_half.x, sec_half.y, sec_half.z, 0.0],
+                    sec.road_index_count,
+                    road_first_index + sec.road_index_offset,
+                    road_base_vertex,
+                    0,
+                    sec_flag,
+                    BUCKET_ROAD as u32,
+                ));
             }
             if sec.terrain_index_count > 0 && static_draw_descs.len() < MAX_INDIRECT_COMMANDS {
-                static_draw_descs.push(GpuDrawDesc {
-                    pos_radius: [sec.center.x, sec.center.y, sec.center.z, sec.bounding_radius],
-                    aabb_half: [sec_half.x, sec_half.y, sec_half.z, 0.0],
-                    index_count: sec.terrain_index_count,
-                    first_index: terrain_first_index + sec.terrain_index_offset,
-                    base_vertex: terrain_base_vertex,
-                    object_idx: 1,
-                    flags: sec_flag,
-                    material_bucket: BUCKET_TERRAIN as u32,
-                    _pad0: 0,
-                    _pad1: 0,
-                });
+                static_draw_descs.push(GpuDrawDesc::single_lod(
+                    [sec.center.x, sec.center.y, sec.center.z, sec.bounding_radius],
+                    [sec_half.x, sec_half.y, sec_half.z, 0.0],
+                    sec.terrain_index_count,
+                    terrain_first_index + sec.terrain_index_offset,
+                    terrain_base_vertex,
+                    1,
+                    sec_flag,
+                    BUCKET_TERRAIN as u32,
+                ));
             }
             if sec.wire_index_count > 0 && static_draw_descs.len() < MAX_INDIRECT_COMMANDS {
-                static_draw_descs.push(GpuDrawDesc {
-                    pos_radius: [sec.center.x, sec.center.y, sec.center.z, sec.bounding_radius],
-                    aabb_half: [sec_half.x, sec_half.y, sec_half.z, 0.0],
-                    index_count: sec.wire_index_count,
-                    first_index: wire_first_index + sec.wire_index_offset,
-                    base_vertex: wire_base_vertex,
-                    object_idx: 2,
-                    flags: sec_flag,
-                    material_bucket: BUCKET_PROP as u32,
-                    _pad0: 0,
-                    _pad1: 0,
-                });
+                static_draw_descs.push(GpuDrawDesc::single_lod(
+                    [sec.center.x, sec.center.y, sec.center.z, sec.bounding_radius],
+                    [sec_half.x, sec_half.y, sec_half.z, 0.0],
+                    sec.wire_index_count,
+                    wire_first_index + sec.wire_index_offset,
+                    wire_base_vertex,
+                    2,
+                    sec_flag,
+                    BUCKET_PROP as u32,
+                ));
             }
 
             if !sec.prop_indices.is_empty() {
-                let mut tier_verts: [Vec<SceneVertex>; 4] =
-                    std::array::from_fn(|_| Vec::new());
-                let mut tier_indices: [Vec<u32>; 4] =
-                    std::array::from_fn(|_| Vec::new());
+                let mut tier_has_lod = [false; 4];
+                for &pi in &sec.prop_indices {
+                    let p = &geo.props[pi];
+                    let Some(gpu_model) = self.models.get(&p.model) else {
+                        continue;
+                    };
+                    if gpu_model.lod_count() <= 1 {
+                        continue;
+                    }
+                    let sx = p.transform.x_axis.truncate().length();
+                    let sy = p.transform.y_axis.truncate().length();
+                    let sz = p.transform.z_axis.truncate().length();
+                    let max_scale = sx.max(sy).max(sz).max(0.01);
+                    let world_radius = gpu_model.bounding_radius * max_scale;
+                    let tier_idx = if !p.cast_shadow {
+                        0
+                    } else if world_radius < 0.90 {
+                        1
+                    } else if world_radius < 2.50 {
+                        2
+                    } else {
+                        3
+                    };
+                    tier_has_lod[tier_idx] = true;
+                }
+
+                let mut tier_verts: [[Vec<SceneVertex>; 3]; 4] =
+                    std::array::from_fn(|_| std::array::from_fn(|_| Vec::new()));
+                let mut tier_indices: [[Vec<u32>; 3]; 4] =
+                    std::array::from_fn(|_| std::array::from_fn(|_| Vec::new()));
                 let mut tier_min = [Vec3::splat(f32::INFINITY); 4];
                 let mut tier_max = [Vec3::splat(f32::NEG_INFINITY); 4];
 
@@ -1838,6 +1966,7 @@ impl LigneClaireRenderer {
                     } else {
                         3
                     };
+                    let num_lods = if tier_has_lod[tier_idx] { 3 } else { 1 };
                     let has_crease = matches!(
                         p.model,
                         ModelId::ColonialTownhouse
@@ -1857,135 +1986,133 @@ impl LigneClaireRenderer {
                     let inst_seed_f16 = f32_to_f16(inst_seed_f32);
                     let scale_factor = max_scale.sqrt().clamp(0.65, 1.65);
 
-                    for ms in &gpu_model.sections {
-                        let local_v_base = tier_verts[tier_idx].len() as u32;
-                        let v_start = ms.base_vertex as usize;
-                        let v_end = v_start + (ms.vertex_count as usize);
-                        for sv in &self.static_model_verts[v_start..v_end] {
-                            let wp = p.transform.transform_point3(Vec3::from_array(sv.pos));
-                            tier_min[tier_idx] = tier_min[tier_idx].min(wp);
-                            tier_max[tier_idx] = tier_max[tier_idx].max(wp);
-                            let ln = Vec3::new(
-                                (sv.normal_mat[0] as f32) / 127.0,
-                                (sv.normal_mat[1] as f32) / 127.0,
-                                (sv.normal_mat[2] as f32) / 127.0,
-                            );
-                            let wn = (normal_mat * ln).normalize_or_zero();
-                            let mat_type = (sv.normal_mat[3].max(0) as u8) & 7;
-                            let rgb = [
-                                ((sv.color[0] as f32) * p.tint[0]).clamp(0.0, 255.0).round() as u8,
-                                ((sv.color[1] as f32) * p.tint[1]).clamp(0.0, 255.0).round() as u8,
-                                ((sv.color[2] as f32) * p.tint[2]).clamp(0.0, 255.0).round() as u8,
-                            ];
+                    for lod_idx in 0..num_lods {
+                        for ms in gpu_model.lod_sections(lod_idx) {
+                            let local_v_base = tier_verts[tier_idx][lod_idx].len() as u32;
+                            let v_start = ms.base_vertex as usize;
+                            let v_end = v_start + (ms.vertex_count as usize);
+                            for sv in &self.static_model_verts[v_start..v_end] {
+                                let wp = p.transform.transform_point3(Vec3::from_array(sv.pos));
+                                if lod_idx == 0 {
+                                    tier_min[tier_idx] = tier_min[tier_idx].min(wp);
+                                    tier_max[tier_idx] = tier_max[tier_idx].max(wp);
+                                }
+                                let ln = Vec3::new(
+                                    (sv.normal_mat[0] as f32) / 127.0,
+                                    (sv.normal_mat[1] as f32) / 127.0,
+                                    (sv.normal_mat[2] as f32) / 127.0,
+                                );
+                                let wn = (normal_mat * ln).normalize_or_zero();
+                                let mat_type = (sv.normal_mat[3].max(0) as u8) & 7;
+                                let rgb = [
+                                    ((sv.color[0] as f32) * p.tint[0]).clamp(0.0, 255.0).round() as u8,
+                                    ((sv.color[1] as f32) * p.tint[1]).clamp(0.0, 255.0).round() as u8,
+                                    ((sv.color[2] as f32) * p.tint[2]).clamp(0.0, 255.0).round() as u8,
+                                ];
 
-                            let local_y = sv.pos[1].max(0.0);
-                            let r_xz = (sv.pos[0] * sv.pos[0] + sv.pos[2] * sv.pos[2]).sqrt();
-                            let _ = inst_seed_f16;
-                            // Separate biomechanical wind response:
-                            // - stem_flex (uv.x): Coherent whole-plant cantilever sway in the general wind direction (depends only on height local_y)
-                            // - leaf_turb (uv.y): High-frequency leaf/blade turbulence (0 on stiff trunks, stems, and Cortaderia reed stalks/plumes; >0 on leaves/blades)
-                            let (stem_flex, leaf_turb) = match p.model {
-                                ModelId::TreeCanopy
-                                | ModelId::TreePine
-                                | ModelId::TreeEucalyptus(_)
-                                | ModelId::TreeOmbu(_)
-                                | ModelId::TreeCeibo(_) => {
-                                    let h_norm = ((local_y - 0.30).max(0.0) / 4.5).clamp(0.0, 1.35);
-                                    let stem = 0.075 * h_norm.powf(1.35) * scale_factor;
-                                    let leaf = if mat_type == 2 {
-                                        let out = (r_xz / 1.8).clamp(0.0, 1.2);
-                                        0.042 * h_norm * (0.35 + 0.65 * out) * scale_factor
-                                    } else {
-                                        0.0
-                                    };
-                                    (stem, leaf)
-                                }
-                                ModelId::PalmTree | ModelId::SmallPalm(_) => {
-                                    let h_norm = ((local_y - 0.12).max(0.0) / 2.0).clamp(0.0, 1.35);
-                                    let frond_out = ((r_xz - 0.18).max(0.0) / 1.15).clamp(0.0, 1.3);
-                                    let stem = 0.055 * h_norm.powf(1.35) * scale_factor;
-                                    let leaf = 0.048 * frond_out * frond_out * h_norm.sqrt() * scale_factor;
-                                    (stem, leaf)
-                                }
-                                ModelId::PampasCortadera(_) => {
-                                    // Cortaderia selloana is structurally stiff: whole plant leans gently as a cantilever beam;
-                                    // only the flexible outer grass blades (mat_type == 2) have leaf turbulence!
-                                    let h_norm = (local_y / 1.85).clamp(0.0, 1.25);
-                                    let stem = 0.036 * h_norm.powf(1.35) * scale_factor;
-                                    let leaf = if mat_type == 2 {
-                                        let blade_out = ((r_xz - 0.14).max(0.0) / 0.65).clamp(0.0, 1.2);
-                                        0.038 * blade_out * blade_out * scale_factor
-                                    } else {
-                                        0.0
-                                    };
-                                    (stem, leaf)
-                                }
-                                ModelId::ChircaBush(_)
-                                | ModelId::CeiboBush(_)
-                                | ModelId::BushCluster => {
-                                    let h_norm = ((local_y - 0.03).max(0.0) / 1.10).clamp(0.0, 1.25);
-                                    let out_norm = ((r_xz - 0.12).max(0.0) / 0.70).clamp(0.0, 1.25);
-                                    let stem = 0.046 * h_norm.powf(1.35) * scale_factor;
-                                    let leaf = 0.032 * out_norm * out_norm * h_norm * scale_factor;
-                                    (stem, leaf)
-                                }
-                                ModelId::WildflowerTuft | ModelId::CampoGrass(_) => {
-                                    let h_norm = (local_y / 0.34).clamp(0.0, 1.25);
-                                    let out_norm = (r_xz / 0.28).clamp(0.2, 1.2);
-                                    let stem = 0.030 * h_norm.powf(1.3) * scale_factor;
-                                    let leaf = 0.022 * h_norm * out_norm * scale_factor;
-                                    (stem, leaf)
-                                }
-                                ModelId::Flagpole => {
-                                    if r_xz > 0.11 && local_y > 2.5 {
-                                        let cloth_out = ((r_xz - 0.10) / 1.0).clamp(0.0, 1.2);
-                                        (0.025 * cloth_out * scale_factor, 0.045 * cloth_out * cloth_out * scale_factor)
-                                    } else {
-                                        (0.0, 0.0)
+                                let local_y = sv.pos[1].max(0.0);
+                                let r_xz = (sv.pos[0] * sv.pos[0] + sv.pos[2] * sv.pos[2]).sqrt();
+                                let _ = inst_seed_f16;
+                                // Separate biomechanical wind response:
+                                // - stem_flex (uv.x): Coherent whole-plant cantilever sway in the general wind direction (depends only on height local_y)
+                                // - leaf_turb (uv.y): High-frequency leaf/blade turbulence (0 on stiff trunks, stems, and Cortaderia reed stalks/plumes; >0 on leaves/blades)
+                                let (stem_flex, leaf_turb) = match p.model {
+                                    ModelId::TreeCanopy
+                                    | ModelId::TreePine
+                                    | ModelId::TreeEucalyptus(_)
+                                    | ModelId::TreeOmbu(_)
+                                    | ModelId::TreeCeibo(_) => {
+                                        let h_norm = ((local_y - 0.30).max(0.0) / 4.5).clamp(0.0, 1.35);
+                                        let stem = 0.075 * h_norm.powf(1.35) * scale_factor;
+                                        let leaf = if mat_type == 2 {
+                                            let out = (r_xz / 1.8).clamp(0.0, 1.2);
+                                            0.042 * h_norm * (0.35 + 0.65 * out) * scale_factor
+                                        } else {
+                                            0.0
+                                        };
+                                        (stem, leaf)
                                     }
-                                }
-                                _ => (0.0, 0.0),
-                            };
-                            let packed_uv = if stem_flex > 0.0001 || leaf_turb > 0.0001 {
-                                [f32_to_f16(stem_flex), f32_to_f16(leaf_turb)]
-                            } else {
-                                [0u16, 0u16]
-                            };
+                                    ModelId::PalmTree | ModelId::SmallPalm(_) => {
+                                        let h_norm = ((local_y - 0.12).max(0.0) / 2.0).clamp(0.0, 1.35);
+                                        let frond_out = ((r_xz - 0.18).max(0.0) / 1.15).clamp(0.0, 1.3);
+                                        let stem = 0.055 * h_norm.powf(1.35) * scale_factor;
+                                        let leaf = 0.048 * frond_out * frond_out * h_norm.sqrt() * scale_factor;
+                                        (stem, leaf)
+                                    }
+                                    ModelId::PampasCortadera(_) => {
+                                        // Cortaderia selloana is structurally stiff: whole plant leans gently as a cantilever beam;
+                                        // only the flexible outer grass blades (mat_type == 2) have leaf turbulence!
+                                        let h_norm = (local_y / 1.85).clamp(0.0, 1.25);
+                                        let stem = 0.036 * h_norm.powf(1.35) * scale_factor;
+                                        let leaf = if mat_type == 2 {
+                                            let blade_out = ((r_xz - 0.14).max(0.0) / 0.65).clamp(0.0, 1.2);
+                                            0.038 * blade_out * blade_out * scale_factor
+                                        } else {
+                                            0.0
+                                        };
+                                        (stem, leaf)
+                                    }
+                                    ModelId::ChircaBush(_)
+                                    | ModelId::CeiboBush(_)
+                                    | ModelId::BushCluster => {
+                                        let h_norm = ((local_y - 0.03).max(0.0) / 1.10).clamp(0.0, 1.25);
+                                        let out_norm = ((r_xz - 0.12).max(0.0) / 0.70).clamp(0.0, 1.25);
+                                        let stem = 0.046 * h_norm.powf(1.35) * scale_factor;
+                                        let leaf = 0.032 * out_norm * out_norm * h_norm * scale_factor;
+                                        (stem, leaf)
+                                    }
+                                    ModelId::WildflowerTuft | ModelId::CampoGrass(_) => {
+                                        let h_norm = (local_y / 0.34).clamp(0.0, 1.25);
+                                        let out_norm = (r_xz / 0.28).clamp(0.2, 1.2);
+                                        let stem = 0.030 * h_norm.powf(1.3) * scale_factor;
+                                        let leaf = 0.022 * h_norm * out_norm * scale_factor;
+                                        (stem, leaf)
+                                    }
+                                    ModelId::Flagpole => {
+                                        if r_xz > 0.11 && local_y > 2.5 {
+                                            let cloth_out = ((r_xz - 0.10) / 1.0).clamp(0.0, 1.2);
+                                            (0.025 * cloth_out * scale_factor, 0.045 * cloth_out * cloth_out * scale_factor)
+                                        } else {
+                                            (0.0, 0.0)
+                                        }
+                                    }
+                                    _ => (0.0, 0.0),
+                                };
+                                let packed_uv = if stem_flex > 0.0001 || leaf_turb > 0.0001 {
+                                    [f32_to_f16(stem_flex), f32_to_f16(leaf_turb)]
+                                } else {
+                                    [0u16, 0u16]
+                                };
 
-                            let packed_v = SceneVertex::new_packed_prop(
-                                wp.to_array(),
-                                wn.to_array(),
-                                packed_uv,
-                                rgb,
-                                mat_type,
-                                p.object_id,
-                                p.outline_weight,
-                                has_crease,
+                                let packed_v = SceneVertex::new_packed_prop(
+                                    wp.to_array(),
+                                    wn.to_array(),
+                                    packed_uv,
+                                    rgb,
+                                    mat_type,
+                                    p.object_id,
+                                    p.outline_weight,
+                                    has_crease,
+                                );
+                                tier_verts[tier_idx][lod_idx].push(packed_v);
+                            }
+                            let i_start = ms.first_index as usize;
+                            let i_end = i_start + (ms.index_count as usize);
+                            tier_indices[tier_idx][lod_idx].extend(
+                                self.static_model_indices[i_start..i_end]
+                                    .iter()
+                                    .map(|&idx| local_v_base + idx),
                             );
-                            tier_verts[tier_idx].push(packed_v);
                         }
-                        let i_start = ms.first_index as usize;
-                        let i_end = i_start + (ms.index_count as usize);
-                        tier_indices[tier_idx].extend(
-                            self.static_model_indices[i_start..i_end]
-                                .iter()
-                                .map(|&idx| local_v_base + idx),
-                        );
                     }
                 }
 
                 for tier_idx in 0..4 {
-                    if tier_indices[tier_idx].is_empty()
+                    if tier_indices[tier_idx][0].is_empty()
                         || static_draw_descs.len() >= MAX_INDIRECT_COMMANDS
                     {
                         continue;
                     }
-                    let tier_base_vertex = all_verts.len() as i32;
-                    let tier_first_index = all_indices.len() as u32;
-                    let tier_index_count = tier_indices[tier_idx].len() as u32;
-                    all_verts.extend_from_slice(&tier_verts[tier_idx]);
-                    all_indices.extend_from_slice(&tier_indices[tier_idx]);
-
                     let t_center = (tier_min[tier_idx] + tier_max[tier_idx]) * 0.5;
                     let t_half =
                         ((tier_max[tier_idx] - tier_min[tier_idx]) * 0.5).max(Vec3::splat(0.1))
@@ -2004,18 +2131,46 @@ impl LigneClaireRenderer {
                     let flags = (sid as u32)
                         | if cast_shadow { 256u32 } else { 0u32 }
                         | (rep_caster_cm << 16);
-                    static_draw_descs.push(GpuDrawDesc {
-                        pos_radius: [t_center.x, t_center.y, t_center.z, t_radius],
-                        aabb_half: [t_half.x, t_half.y, t_half.z, 0.0],
-                        index_count: tier_index_count,
-                        first_index: tier_first_index,
-                        base_vertex: tier_base_vertex,
-                        object_idx: 3,
-                        flags,
-                        material_bucket: BUCKET_PROP as u32,
-                        _pad0: 0,
-                        _pad1: 0,
-                    });
+
+                    if tier_has_lod[tier_idx] {
+                        let mut lod_base_vertex = [0i32; 3];
+                        let mut lod_first_index = [0u32; 3];
+                        let mut lod_index_count = [0u32; 3];
+                        for lod_idx in 0..3 {
+                            lod_base_vertex[lod_idx] = all_verts.len() as i32;
+                            lod_first_index[lod_idx] = all_indices.len() as u32;
+                            lod_index_count[lod_idx] = tier_indices[tier_idx][lod_idx].len() as u32;
+                            all_verts.extend_from_slice(&tier_verts[tier_idx][lod_idx]);
+                            all_indices.extend_from_slice(&tier_indices[tier_idx][lod_idx]);
+                        }
+                        static_draw_descs.push(GpuDrawDesc::multi_lod(
+                            [t_center.x, t_center.y, t_center.z, t_radius],
+                            [t_half.x, t_half.y, t_half.z, 0.0],
+                            lod_index_count,
+                            lod_first_index,
+                            lod_base_vertex,
+                            crate::lod::STATIC_TIER_LOD_DISTANCES[tier_idx],
+                            3,
+                            flags,
+                            BUCKET_PROP as u32,
+                        ));
+                    } else {
+                        let tier_base_vertex = all_verts.len() as i32;
+                        let tier_first_index = all_indices.len() as u32;
+                        let tier_index_count = tier_indices[tier_idx][0].len() as u32;
+                        all_verts.extend_from_slice(&tier_verts[tier_idx][0]);
+                        all_indices.extend_from_slice(&tier_indices[tier_idx][0]);
+                        static_draw_descs.push(GpuDrawDesc::single_lod(
+                            [t_center.x, t_center.y, t_center.z, t_radius],
+                            [t_half.x, t_half.y, t_half.z, 0.0],
+                            tier_index_count,
+                            tier_first_index,
+                            tier_base_vertex,
+                            3,
+                            flags,
+                            BUCKET_PROP as u32,
+                        ));
+                    }
                 }
             }
         }
@@ -2034,18 +2189,16 @@ impl LigneClaireRenderer {
             let w_center = (w_min + w_max) * 0.5;
             let w_half = ((w_max - w_min) * 0.5).max(Vec3::splat(0.1));
             let w_radius = (w_max - w_center).length().max(1.0);
-            static_draw_descs.push(GpuDrawDesc {
-                pos_radius: [w_center.x, w_center.y, w_center.z, w_radius],
-                aabb_half: [w_half.x, w_half.y, w_half.z, 0.0],
-                index_count: water_index_count,
-                first_index: water_first_index,
-                base_vertex: water_base_vertex,
-                object_idx: 4,
-                flags: 127u32 | 512u32, // always-visible sector 127 + is_sector_surface, cast_shadow = false
-                material_bucket: BUCKET_WATER as u32,
-                _pad0: 0,
-                _pad1: 0,
-            });
+            static_draw_descs.push(GpuDrawDesc::single_lod(
+                [w_center.x, w_center.y, w_center.z, w_radius],
+                [w_half.x, w_half.y, w_half.z, 0.0],
+                water_index_count,
+                water_first_index,
+                water_base_vertex,
+                4,
+                127u32 | 512u32, // always-visible sector 127 + is_sector_surface, cast_shadow = false
+                BUCKET_WATER as u32,
+            ));
         }
 
         // Group static draw descriptors by (material_bucket, sector_id, object_idx)
@@ -2073,6 +2226,12 @@ impl LigneClaireRenderer {
 
         let skinned_base_vertex = all_verts.len() as u32;
         all_verts.resize(all_verts.len() + MAX_SKINNED_VERTS, SceneVertex::zeroed());
+        log::debug!(
+            "upload_world: total_verts={}, mega_vb_mb={:.1}, static_cmds={}",
+            all_verts.len(),
+            (all_verts.len() * std::mem::size_of::<SceneVertex>()) as f64 / (1024.0 * 1024.0),
+            static_draw_descs.len(),
+        );
 
         self.mega_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mega_vb"),
@@ -2263,7 +2422,8 @@ impl LigneClaireRenderer {
         };
         let far = 1900.0_f32;
         let view_mat = Mat4::look_at_rh(cam_pos, cam_target, Vec3::Y);
-        let unjittered_proj_mat = Mat4::perspective_rh(fov_deg.to_radians(), aspect, near, far);
+        let unjittered_proj_mat =
+            perspective_reverse_z_rh(fov_deg.to_radians(), aspect, near, far);
         let unjittered_view_proj = unjittered_proj_mat * view_mat;
         let unjittered_inv_view_proj = unjittered_view_proj.inverse();
 
@@ -2543,12 +2703,18 @@ impl LigneClaireRenderer {
                 }
             }
         }
-        build_animal_draw_parts(biome, spline, animals, cam_pos, &mut rider_parts);
+        build_animal_draw_parts(
+            biome,
+            spline,
+            animals,
+            cam_pos,
+            self.cyclist_skeleton.as_ref(),
+            &mut rider_parts,
+        );
 
         for rp in &rider_parts {
-            let sec_count = match self.models.get(&rp.model) {
-                Some(m) => m.sections.len(),
-                None => continue,
+            let Some(gpu_model) = self.models.get(&rp.model) else {
+                continue;
             };
             let (outline_w, crease_s) = match rp.model {
                 ModelId::BikeWheel => (0.72, 0.0),
@@ -2556,6 +2722,19 @@ impl LigneClaireRenderer {
                 _ => (0.92, 0.0),
             };
             let is_skinned = rp.skin_pose_r[3] > 0.5;
+            let multi_lod = gpu_model.lod_count() > 1;
+            let (part_pos, part_half) = transform_aabb(
+                rp.transform,
+                gpu_model.bounds_center,
+                gpu_model.bounds_half_extents,
+            );
+            let part_dist = crate::lod::aabb_distance_to_point(part_pos, part_half, cam_pos);
+            let chosen_lod = if is_skinned && multi_lod {
+                crate::lod::select_lod_for_distance(part_dist, crate::lod::DYNAMIC_LOD_DISTANCES)
+            } else {
+                0
+            };
+
             let bone_offset = if let Some(mats) = &rp.bone_matrices {
                 if skin_bones.len() + MAX_CYCLIST_BONES <= MAX_SKIN_BONES {
                     let off = skin_bones.len() as u32;
@@ -2570,11 +2749,20 @@ impl LigneClaireRenderer {
                 0
             };
 
+            let sec_count = gpu_model.lod_sections(chosen_lod).len();
             for sec_idx in 0..sec_count {
                 if static_cmd_base + rider_draw_descs.len() >= MAX_INDIRECT_COMMANDS {
                     break;
                 }
-                let ms = self.models[&rp.model].sections[sec_idx];
+                let ms = self.models[&rp.model].lod_sections(chosen_lod)[sec_idx];
+                if rp.hide_helmet
+                    && matches!(
+                        ms.role,
+                        MaterialRole::Helmet | MaterialRole::HelmetAccent | MaterialRole::HelmetDark
+                    )
+                {
+                    continue;
+                }
                 let tint = match ms.role {
                     MaterialRole::BikeFrame => rp.frame_color,
                     MaterialRole::JerseyPrimary => rp.jersey_primary,
@@ -2582,6 +2770,11 @@ impl LigneClaireRenderer {
                     MaterialRole::JerseyAccent => rp.jersey_accent,
                     MaterialRole::Helmet => rp.helmet_color,
                     MaterialRole::HelmetAccent => rp.helmet_accent,
+                    MaterialRole::Shorts => rp.shorts_color.unwrap_or(ms.base_color),
+                    MaterialRole::Skin => rp.skin_color.unwrap_or(ms.base_color),
+                    MaterialRole::Hair => rp.hair_color.unwrap_or(ms.base_color),
+                    MaterialRole::ShoeMain => rp.shoe_main_color.unwrap_or(ms.base_color),
+                    MaterialRole::ShoeAccent => rp.shoe_accent_color.unwrap_or(ms.base_color),
                     _ => [1.0, 1.0, 1.0, 1.0],
                 };
                 let obj_idx = obj_count as u32;
@@ -2597,27 +2790,6 @@ impl LigneClaireRenderer {
                 );
                 obj_count += 1;
 
-                let eff_base_vertex = if is_skinned
-                    && skin_jobs.len() < MAX_SKIN_JOBS
-                    && (skinned_vert_cursor - self.world_offsets.skinned_base_vertex + ms.vertex_count)
-                        <= MAX_SKINNED_VERTS as u32
-                {
-                    let dst_offset = skinned_vert_cursor;
-                    skinned_vert_cursor += ms.vertex_count;
-                    max_skin_verts_in_job = max_skin_verts_in_job.max(ms.vertex_count);
-                    skin_jobs.push(SkinJob {
-                        skin_pose_r: rp.skin_pose_r,
-                        skin_pose_l: rp.skin_pose_l,
-                        src_offset: ms.skin_src_offset,
-                        dst_offset,
-                        vertex_count: ms.vertex_count,
-                        bone_offset,
-                    });
-                    dst_offset as i32
-                } else {
-                    ms.base_vertex
-                };
-
                 let (sec_pos, mut sec_half) =
                     transform_aabb(rp.transform, ms.bounds_center, ms.bounds_half_extents);
                 if is_skinned {
@@ -2625,18 +2797,56 @@ impl LigneClaireRenderer {
                 }
                 let sec_radius = sec_half.length().max(0.05);
 
-                rider_draw_descs.push(GpuDrawDesc {
-                    pos_radius: [sec_pos.x, sec_pos.y, sec_pos.z, sec_radius],
-                    aabb_half: [sec_half.x, sec_half.y, sec_half.z, 0.0],
-                    index_count: ms.index_count,
-                    first_index: ms.first_index,
-                    base_vertex: eff_base_vertex,
-                    object_idx: obj_idx,
-                    flags: 127u32 | 256u32, // sector 127 (dynamic rider), cast_shadow = true
-                    material_bucket: BUCKET_SKINNED as u32,
-                    _pad0: 0,
-                    _pad1: 0,
-                });
+                if !is_skinned && multi_lod {
+                    let gm = &self.models[&rp.model];
+                    let ms0 = gm.lod_sections(0)[sec_idx];
+                    let ms1 = gm.lod_sections(1)[sec_idx];
+                    let ms2 = gm.lod_sections(2)[sec_idx];
+                    rider_draw_descs.push(GpuDrawDesc::multi_lod(
+                        [sec_pos.x, sec_pos.y, sec_pos.z, sec_radius],
+                        [sec_half.x, sec_half.y, sec_half.z, 0.0],
+                        [ms0.index_count, ms1.index_count, ms2.index_count],
+                        [ms0.first_index, ms1.first_index, ms2.first_index],
+                        [ms0.base_vertex, ms1.base_vertex, ms2.base_vertex],
+                        crate::lod::DYNAMIC_LOD_DISTANCES,
+                        obj_idx,
+                        127u32 | 256u32, // sector 127 (dynamic), cast_shadow = true
+                        BUCKET_SKINNED as u32,
+                    ));
+                } else {
+                    let eff_base_vertex = if is_skinned
+                        && skin_jobs.len() < MAX_SKIN_JOBS
+                        && (skinned_vert_cursor - self.world_offsets.skinned_base_vertex
+                            + ms.vertex_count)
+                            <= MAX_SKINNED_VERTS as u32
+                    {
+                        let dst_offset = skinned_vert_cursor;
+                        skinned_vert_cursor += ms.vertex_count;
+                        max_skin_verts_in_job = max_skin_verts_in_job.max(ms.vertex_count);
+                        skin_jobs.push(SkinJob {
+                            skin_pose_r: rp.skin_pose_r,
+                            skin_pose_l: rp.skin_pose_l,
+                            src_offset: ms.skin_src_offset,
+                            dst_offset,
+                            vertex_count: ms.vertex_count,
+                            bone_offset,
+                        });
+                        dst_offset as i32
+                    } else {
+                        ms.base_vertex
+                    };
+
+                    rider_draw_descs.push(GpuDrawDesc::single_lod(
+                        [sec_pos.x, sec_pos.y, sec_pos.z, sec_radius],
+                        [sec_half.x, sec_half.y, sec_half.z, 0.0],
+                        ms.index_count,
+                        ms.first_index,
+                        eff_base_vertex,
+                        obj_idx,
+                        127u32 | 256u32, // sector 127 (dynamic rider), cast_shadow = true
+                        BUCKET_SKINNED as u32,
+                    ));
+                }
             }
         }
 
@@ -2871,7 +3081,7 @@ impl LigneClaireRenderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.gbuf.scene_depth_view,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        load: wgpu::LoadOp::Clear(0.0),
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
@@ -2881,12 +3091,7 @@ impl LigneClaireRenderer {
                 multiview_mask: None,
             });
 
-            // 4a. Sky fullscreen
-            rpass.set_pipeline(&self.sky_pipeline);
-            rpass.set_bind_group(0, &self.frame_bg, &[]);
-            rpass.draw(0..3, 0..1);
-
-            // 4b. Bind shared frame, objects storage buffer, vertex/index buffers ONCE
+            // 4a. Bind shared frame, objects storage buffer, vertex/index buffers ONCE and draw opaque G-Buffer geometry
             let road_pipe = if biome == BiomeId::RollingRuralGravel {
                 &self.gbuf_road_gravel_pipeline
             } else {
@@ -2958,6 +3163,11 @@ impl LigneClaireRenderer {
                     rpass.draw_indexed_indirect(&self.indirect_draw_buf, indirect_offset);
                 }
             }
+
+            // 4b. Sky fullscreen rendered last: reversed-Z test (0.0 >= depth) passes only where framebuffer depth is still clear (0.0)
+            rpass.set_pipeline(&self.sky_pipeline);
+            rpass.set_bind_group(0, &self.frame_bg, &[]);
+            rpass.draw(0..3, 0..1);
         }
 
         // -----------------------------------------------------------------
@@ -3087,7 +3297,8 @@ mod tests {
     #[test]
     fn gpu_struct_sizes_match_wgsl_layout() {
         assert_eq!(std::mem::size_of::<ObjectData>(), 160);
-        assert_eq!(std::mem::size_of::<GpuDrawDesc>(), 64);
+        assert_eq!(std::mem::size_of::<GpuDrawDesc>(), 112);
+        assert_eq!(std::mem::size_of::<GpuDrawDesc>() % 16, 0);
         assert_eq!(std::mem::size_of::<DrawIndexedIndirectCmd>(), 20);
         assert_eq!(std::mem::size_of::<MultiPassCullUniforms>(), 656);
         assert_eq!(std::mem::size_of::<MultiPassCullUniforms>() % 16, 0);
@@ -3166,6 +3377,43 @@ mod tests {
         assert_eq!(caps_no_shad, [10, 10, 25, 12, 1, 0, 0, 0]);
         assert_eq!(bases_no_shad, [0, 10, 20, 45, 57, 58, 58, 58]);
         assert_eq!(total_no_shad, 58);
+    }
+
+    #[test]
+    fn reverse_z_projection_and_frustum_depth_mapping() {
+        for near in [0.25_f32, CHEST_POV_NEAR_M] {
+            let far = 1900.0_f32;
+            let proj = perspective_reverse_z_rh(52.0_f32.to_radians(), 16.0 / 9.0, near, far);
+
+            let clip_near = proj * glam::Vec4::new(0.0, 0.0, -near, 1.0);
+            let ndc_near = clip_near.z / clip_near.w;
+            assert!((ndc_near - 1.0).abs() < 1e-5, "expected near->1.0, got {ndc_near}");
+
+            let clip_far = proj * glam::Vec4::new(0.0, 0.0, -far, 1.0);
+            let ndc_far = clip_far.z / clip_far.w;
+            assert!(ndc_far.abs() < 1e-5, "expected far->0.0, got {ndc_far}");
+
+            for depth_m in [near, 50.0_f32, 1800.0_f32] {
+                let clip = proj * glam::Vec4::new(0.0, 0.0, -depth_m, 1.0);
+                let d_ndc = clip.z / clip.w;
+                assert!(d_ndc > 0.0 && d_ndc <= 1.0001, "d_ndc out of (0,1]: {d_ndc}");
+                let recovered = (near * far) / (near + d_ndc * (far - near));
+                let rel_err = (recovered - depth_m).abs() / depth_m;
+                assert!(rel_err < 1e-3, "depth {depth_m} recovered {recovered}");
+            }
+
+            let inv_proj = proj.inverse();
+            let far_unproj = inv_proj * glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
+            let far_z = far_unproj.z / far_unproj.w;
+            assert!((far_z + far).abs() < 0.1, "expected -far ({far}), got {far_z}");
+
+            let view = Mat4::look_at_rh(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+            let frustum = Frustum::from_view_proj(proj * view);
+            assert!(!frustum.intersects_sphere(Vec3::new(0.0, 0.0, -(near * 0.5)), 0.01));
+            assert!(frustum.intersects_sphere(Vec3::new(0.0, 0.0, -50.0), 0.5));
+            assert!(frustum.intersects_sphere(Vec3::new(0.0, 0.0, -1800.0), 0.5));
+            assert!(!frustum.intersects_sphere(Vec3::new(0.0, 0.0, -(far + 20.0)), 1.0));
+        }
     }
 }
 

@@ -34,7 +34,7 @@ fn load_linear_depth(coord: vec2<i32>, max_c: vec2<i32>) -> f32 {
     let d_ndc = textureLoad(hw_depth_tex, c, 0);
     let near = frame.sun_color.w;
     let far = frame.sky_zenith.w;
-    return (near * far) / max(far - d_ndc * (far - near), 0.0001);
+    return (near * far) / max(near + d_ndc * (far - near), 0.0001);
 }
 
 fn view_to_world_normal(vn: vec3<f32>) -> vec3<f32> {
@@ -223,10 +223,10 @@ fn fs_post(in: PostOut) -> @location(0) vec4<f32> {
     let d_r = load_linear_depth(p_r, max_c);
     let d_b = load_linear_depth(p_b, max_c);
 
-    // 1. Deferred Lighting Evaluation (once per visible pixel; sky at obj_id == 0 is already self-lit)
+    // 1. Deferred Lighting Evaluation (once per visible pixel; sky at d_ndc == 0.0 / obj_id == 0 is already self-lit)
     let obj_id_raw = round(nid_c.a * 255.0);
     var center_col = alb_c.rgb;
-    if (d_ndc < 0.99999 && obj_id_raw >= 0.5) {
+    if (d_ndc > 0.0 && obj_id_raw >= 0.5) {
         let ndc = vec4<f32>(in.uv.x * 2.0 - 1.0, (1.0 - in.uv.y) * 2.0 - 1.0, d_ndc, 1.0);
         let world_h = frame.inv_view_proj * ndc;
         let world_pos = world_h.xyz / max(abs(world_h.w), 1e-6);

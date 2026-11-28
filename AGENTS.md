@@ -37,6 +37,7 @@ All AI coding agents and contributors must follow these rules whenever modifying
 5. **NEVER Commit or Push Screenshots to Git/GitHub:**
    - The `screenshots/` directory is strictly for local visual verification and is ignored by `.gitignore`.
    - Never track, force-add, commit, or push screenshot `.png` files to GitHub, as binary screenshot diffs cause frequent merge conflicts.
+6. **Always commit your changes after passing the tests**
 
 ---
 
@@ -82,6 +83,7 @@ Every 3D mesh vertex is strictly **24 bytes** (`#[repr(C)]`):
   - **Tier 1:** Small shadow casters (`world_radius < 0.90 m`, rendered in CSM Cascade 0 only)
   - **Tier 2:** Medium shadow casters (`0.90 m <= world_radius < 2.50 m`, rendered in CSM Cascades 0 & 1)
   - **Tier 3:** Large shadow casters (`world_radius >= 2.50 m`, rendered in CSM Cascades 0, 1 & 2)
+- Models with `>= 4,000` triangles (`LOD_TRIANGLE_THRESHOLD = 4_000` in `src/lod.rs`) generate 3 LOD levels (`LOD 0`, `LOD 1`, `LOD 2`) while preserving cross-material seams and `SkinWeightVertex` mappings; lower-triangle models remain single-LOD. Static prop tiers containing multi-LOD props bake LOD 0/1/2 meshes and switch via `STATIC_TIER_LOD_DISTANCES` in GPU culling, while skinned dynamic characters select their LOD from `DYNAMIC_LOD_DISTANCES` prior to `skinning.wgsl`.
 - Each sector therefore emits at most **7 static `GpuDrawDesc` entries** (`road`, `terrain`, `wire`, `prop_tiers[0..4]`, plus global `water` in `BUCKET_WATER`), uploaded once per world load and sorted by `(material_bucket, sector_id, object_idx)` so all 3D geometry shares one read-only `ObjectData[]` storage buffer (`@group(1) @binding(0)`) indexed via per-instance `@location(4) object_idx` (`instance_id_vb`) with **zero per-object `set_bind_group` calls**.
 
 ### 4.3 Two-Level Frustum Culling & Single-Call-Per-Material Multi-Draw Indirect
@@ -89,7 +91,7 @@ Every 3D mesh vertex is strictly **24 bytes** (`#[repr(C)]`):
    - Each frame, the CPU extracts 6 Gribb-Hartmann frustum planes (`Frustum::from_view_proj`) for the unjittered camera view-projection matrix and the 3 CSM orthographic light matrices.
    - The CPU traverses `geo.octree.query_frustum` top-down, setting visible leaf sector bits in 128-bit bitmasks (`cam_sector_mask` and per-cascade `csm_sector_masks`). Bit `127` is reserved for dynamic cyclists and global water.
 2. **Single-Dispatch GPU Culling & Stream Compaction (`src/shaders/cull_indirect.wgsl`, Pass 0b):**
-   - Culling runs in **1 single compute dispatch** using `MultiPassCullUniforms`, reading `draw_desc_buf` once per thread and atomically stream-compacting visible `DrawIndexedIndirectCmd` entries (with `first_instance = desc.object_idx`) into non-overlapping per-bucket slices of **one shared `indirect_draw_buf`** and **one 32-byte `draw_counts_buf`** (`array<atomic<u32>, 8>`):
+   - Culling runs in **1 single compute dispatch** using `MultiPassCullUniforms`, reading the 112-byte `GpuDrawDesc` buffer once per thread, selecting the camera and CSM cascade LODs (`lod_index_count` / `lod_first_index` / `lod_base_vertex` from `aabb_distance_to_point` against `lod_distances`), and atomically stream-compacting visible `DrawIndexedIndirectCmd` entries (with `first_instance = desc.object_idx`) into non-overlapping per-bucket slices of **one shared `indirect_draw_buf`** and **one 32-byte `draw_counts_buf`** (`array<atomic<u32>, 8>`):
      - **Slots `0..5` (Color G-Buffer Material Buckets):** `0 = Road`, `1 = Terrain`, `2 = Prop` (wires + baked prop tiers), `3 = Skinned` (riders/bikes/animals), `4 = Water`. Drops camera G-Buffer draws whose unjittered projected screen-space AABB has `max(width_px, height_px) < 8.0` (`MIN_PROJECTED_BBOX_PX`).
      - **Slots `5..8` (CSM Cascades C0, C1, C2):** Filters `cast_shadow`, `csm_sector_masks[ci]`, caster radius `[csm_min_caster_r[ci], csm_max_caster_r[ci]]`, and the 6 orthographic cascade frustum planes.
    - Render passes issue at most **1 `multi_draw_indexed_indirect(_count)` call per CSM shadow cascade** (3 total) and **1 per non-empty G-Buffer material bucket** (up to 5 total), binding `objects_buf` and `instance_id_vb` once.
@@ -102,7 +104,7 @@ Every 3D mesh vertex is strictly **24 bytes** (`#[repr(C)]`):
 ### 4.5 Shared Shader Common Library (`src/shaders/common.wgsl`) & Domain-Permuted Unlit G-Buffer Pass (`Pass 4`)
 - **No monolithic G-Buffer uber-shader or material `if/else` chains.**
 - Shared structs (`FrameUniforms`, `ObjectData`, `VertexInput`, `GBufferVertOut`, `GBufferOut`), octahedral normal encoding/decoding (`oct_encode`, `oct_decode`), procedural noise (`hash21`, `value_noise`), and non-periodic vegetation wind sway (`apply_vegetation_sway`) live in `src/shaders/common.wgsl` and are prepended at shader module creation time.
-- **No lighting or shadow sampling in the G-Buffer pass.** Each material domain has its own dedicated G-Buffer shader and `wgpu::RenderPipeline` outputting only **unlit surface albedo + `outline_weight`** to `@location(0) albedo_tex` (`Rgba8Unorm`), **octahedral view normal + `crease_sensitivity` + `object_id / 255.0`** to `@location(1) normal_tex` (`Rgba8Unorm`), and hardware depth to `scene_depth_tex` (`Depth32Float`):
+- **No lighting or shadow sampling in the G-Buffer pass.** The G-Buffer pass uses Reversed-Z (`scene_depth_tex` `Depth32Float` cleared to `0.0`, domain pipelines using `CompareFunction::GreaterEqual`), rendering the unlit domain geometry first and the fullscreen sky (`src/shaders/sky.wgsl`) **at the end** at `z = 0.0` with `CompareFunction::GreaterEqual` and `depth_write_enabled = false` so hardware Early-Z/Hi-Z renders sky only on clear pixels (`0.0`). Each material domain has its own dedicated G-Buffer shader and `wgpu::RenderPipeline` outputting only **unlit surface albedo + `outline_weight`** to `@location(0) albedo_tex` (`Rgba8Unorm`), **octahedral view normal + `crease_sensitivity` + `object_id / 255.0`** to `@location(1) normal_tex` (`Rgba8Unorm`), and hardware depth to `scene_depth_tex` (`Depth32Float`):
   - `src/shaders/gbuf_road.wgsl` (`gbuf_road_tarmac_pipeline` & `gbuf_road_gravel_pipeline`)
   - `src/shaders/gbuf_terrain.wgsl` (`gbuf_terrain_natural_pipeline` & `gbuf_terrain_coastal_pipeline`)
   - `src/shaders/gbuf_prop.wgsl` (`gbuf_prop_pipeline`: static props, rocks, architecture, and wind-swaying foliage)

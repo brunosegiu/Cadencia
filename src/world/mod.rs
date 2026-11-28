@@ -492,6 +492,7 @@ mod tests {
             &campo_sp,
             &animals,
             cam_pos,
+            None,
             &mut draw_parts,
         );
         assert!(
@@ -575,30 +576,52 @@ mod tests {
         assert!(rambla_geo
             .props
             .iter()
-            .any(|p| matches!(p.model, crate::assets::ModelId::RamblaSeated(_))));
+            .any(|p| matches!(p.model, crate::assets::ModelId::PromenadeBench)));
         assert!(!rambla_geo.props.iter().any(|p| matches!(
             p.model,
-            crate::assets::ModelId::CeiboBush(_) | crate::assets::ModelId::ChircaBush(_)
+            crate::assets::ModelId::CeiboBush(_)
+                | crate::assets::ModelId::ChircaBush(_)
+                | crate::assets::ModelId::RamblaSeated(_)
         )));
 
-        let mut rambla_walkers =
+        let mut rambla_humans =
             crate::world::riders::spawn_biome_animals(BiomeId::CoastalPromenade, &rambla_sp);
-        assert!(
-            rambla_walkers.len() >= 25,
-            "expected dynamic walking pedestrians on the Rambla (got {})",
-            rambla_walkers.len()
-        );
-        assert!(rambla_walkers
+        let walkers_count = rambla_humans
             .iter()
-            .all(|w| w.species == crate::world::riders::AnimalSpecies::RamblaWalker));
-        let w0_d = rambla_walkers[0].dist_m;
+            .filter(|w| w.species == crate::world::riders::AnimalSpecies::RamblaWalker)
+            .count();
+        let sitters_count = rambla_humans
+            .iter()
+            .filter(|w| w.species == crate::world::riders::AnimalSpecies::RamblaSitter)
+            .count();
+        assert!(
+            walkers_count >= 25,
+            "expected dynamic walking pedestrians on the Rambla (got {})",
+            walkers_count
+        );
+        assert!(
+            sitters_count >= 25,
+            "expected dynamic bench-seated humans on the Rambla (got {})",
+            sitters_count
+        );
+        let first_walker_idx = rambla_humans
+            .iter()
+            .position(|w| w.species == crate::world::riders::AnimalSpecies::RamblaWalker)
+            .unwrap();
+        let first_sitter_idx = rambla_humans
+            .iter()
+            .position(|w| w.species == crate::world::riders::AnimalSpecies::RamblaSitter)
+            .unwrap();
+        let w0_d = rambla_humans[first_walker_idx].dist_m;
+        let s0_d = rambla_humans[first_sitter_idx].dist_m;
         crate::world::riders::step_animals(
             0.2,
             &rambla_sp,
             BiomeId::CoastalPromenade,
-            &mut rambla_walkers,
+            &mut rambla_humans,
         );
-        assert!((rambla_walkers[0].dist_m - w0_d).abs() > 0.05);
+        assert!((rambla_humans[first_walker_idx].dist_m - w0_d).abs() > 0.05);
+        assert!((rambla_humans[first_sitter_idx].dist_m - s0_d).abs() < 1e-6);
     }
 
     #[test]

@@ -18,16 +18,16 @@ struct MultiPassCullUniforms {
 };
 
 struct GpuDrawDesc {
-    pos_radius: vec4<f32>, // xyz = world bounding center, w = world bounding radius
-    aabb_half: vec4<f32>,  // xyz = world AABB half-extents, w = 0.0
-    index_count: u32,
-    first_index: u32,
-    base_vertex: i32,
-    object_idx: u32,       // shared ObjectData[] index -> written to first_instance
-    flags: u32,            // bits 0..6 = sector_id (0..126 or 127), bit 8 = cast_shadow, bit 9 = is_sector_surface, bits 16..31 = rep_caster_cm
-    material_bucket: u32,  // 0 = Road, 1 = Terrain, 2 = Prop, 3 = Skinned, 4 = Water
+    pos_radius: vec4<f32>,      // xyz = world bounding center, w = world bounding radius
+    aabb_half: vec4<f32>,       // xyz = world AABB half-extents, w = 0.0
+    lod_index_count: vec4<u32>, // [lod0, lod1, lod2, 0]
+    lod_first_index: vec4<u32>, // [lod0, lod1, lod2, 0]
+    lod_base_vertex: vec4<i32>, // [lod0, lod1, lod2, 0]
+    lod_distances: vec4<f32>,   // [lod1_dist_m, lod2_dist_m, 0.0, 0.0] (<= 0.0 => always LOD 0)
+    object_idx: u32,            // shared ObjectData[] index -> written to first_instance
+    flags: u32,                 // bits 0..6 = sector_id (0..126 or 127), bit 8 = cast_shadow, bit 9 = is_sector_surface, bits 16..31 = rep_caster_cm
+    material_bucket: u32,       // 0 = Road, 1 = Terrain, 2 = Prop, 3 = Skinned, 4 = Water
     _pad0: u32,
-    _pad1: u32,
 };
 
 struct DrawIndexedIndirectCmd {
@@ -101,6 +101,51 @@ fn projected_aabb_meets_min_px(center: vec3<f32>, half: vec3<f32>) -> bool {
     return max(ext_px.x, ext_px.y) >= cull.screen_params.z;
 }
 
+fn aabb_distance_to_point(center: vec3<f32>, half: vec3<f32>, pt: vec3<f32>) -> f32 {
+    let clamped = clamp(pt, center - half, center + half);
+    return distance(pt, clamped);
+}
+
+fn select_lod_for_dist(dist_m: f32, lod_distances: vec4<f32>) -> u32 {
+    if (lod_distances.x <= 0.0) {
+        return 0u;
+    }
+    if (lod_distances.y > 0.0 && dist_m >= lod_distances.y) {
+        return 2u;
+    }
+    if (dist_m >= lod_distances.x) {
+        return 1u;
+    }
+    return 0u;
+}
+
+fn lod_draw_cmd(
+    desc: GpuDrawDesc,
+    lod: u32,
+    instance_count: u32,
+    first_instance: u32,
+) -> DrawIndexedIndirectCmd {
+    var index_count = desc.lod_index_count.x;
+    var first_index = desc.lod_first_index.x;
+    var base_vertex = desc.lod_base_vertex.x;
+    if (lod == 1u) {
+        index_count = desc.lod_index_count.y;
+        first_index = desc.lod_first_index.y;
+        base_vertex = desc.lod_base_vertex.y;
+    } else if (lod >= 2u) {
+        index_count = desc.lod_index_count.z;
+        first_index = desc.lod_first_index.z;
+        base_vertex = desc.lod_base_vertex.z;
+    }
+    return DrawIndexedIndirectCmd(
+        index_count,
+        instance_count,
+        first_index,
+        base_vertex,
+        first_instance
+    );
+}
+
 fn eval_csm_visible(
     planes: array<vec4<f32>, 6>,
     sector_mask: vec4<u32>,
@@ -127,6 +172,7 @@ fn emit_csm_cascade(
     compact_enabled: bool,
     visible: bool,
     desc: GpuDrawDesc,
+    lod: u32,
 ) {
     if (compact_enabled) {
         if (visible) {
@@ -134,24 +180,12 @@ fn emit_csm_cascade(
             let slot = atomicAdd(&draw_counts[count_idx], 1u);
             if (slot < get_u32_8(cull.bucket_caps, count_idx)) {
                 let dst = get_u32_8(cull.bucket_bases, count_idx) + slot;
-                indirect_cmds[dst] = DrawIndexedIndirectCmd(
-                    desc.index_count,
-                    1u,
-                    desc.first_index,
-                    desc.base_vertex,
-                    desc.object_idx
-                );
+                indirect_cmds[dst] = lod_draw_cmd(desc, lod, 1u, desc.object_idx);
             }
         }
     } else {
         let dst = (1u + ci) * cmd_count + cmd_id;
-        indirect_cmds[dst] = DrawIndexedIndirectCmd(
-            desc.index_count,
-            select(0u, 1u, visible),
-            desc.first_index,
-            desc.base_vertex,
-            0u
-        );
+        indirect_cmds[dst] = lod_draw_cmd(desc, lod, select(0u, 1u, visible), 0u);
     }
 }
 
@@ -181,32 +215,28 @@ fn cs_build_indirect_commands(@builtin(global_invocation_id) gid: vec3<u32>) {
         frustum_contains_sphere(cull.cam_planes, pos, world_r) &&
         projected_aabb_meets_min_px(pos, desc.aabb_half.xyz);
 
+    let dist_aabb = aabb_distance_to_point(pos, desc.aabb_half.xyz, cull.cam_pos_dist.xyz);
+    let cam_lod = select_lod_for_dist(dist_aabb, desc.lod_distances);
+
     if (compact_enabled) {
         if (cam_vis) {
             let b = desc.material_bucket;
             let slot = atomicAdd(&draw_counts[b], 1u);
             if (slot < get_u32_8(cull.bucket_caps, b)) {
                 let dst = get_u32_8(cull.bucket_bases, b) + slot;
-                indirect_cmds[dst] = DrawIndexedIndirectCmd(
-                    desc.index_count,
-                    1u,
-                    desc.first_index,
-                    desc.base_vertex,
-                    desc.object_idx
-                );
+                indirect_cmds[dst] = lod_draw_cmd(desc, cam_lod, 1u, desc.object_idx);
             }
         }
     } else {
-        indirect_cmds[cmd_id] = DrawIndexedIndirectCmd(
-            desc.index_count,
-            select(0u, 1u, cam_vis),
-            desc.first_index,
-            desc.base_vertex,
-            0u
-        );
+        indirect_cmds[cmd_id] = lod_draw_cmd(desc, cam_lod, select(0u, 1u, cam_vis), 0u);
     }
 
-    // 2. CSM Shadow Cascades 0, 1, 2 Culling
+    // 2. CSM Shadow Cascades 0, 1, 2 Culling + Cascade LODs
+    let has_gpu_lods = desc.lod_distances.x > 0.0;
+    let csm0_lod = select(0u, cam_lod, has_gpu_lods);
+    let csm1_lod = select(0u, max(cam_lod, 1u), has_gpu_lods);
+    let csm2_lod = select(0u, 2u, has_gpu_lods);
+
     let csm0_vis = eval_csm_visible(
         cull.csm_planes_0,
         cull.csm_sector_mask_0,
@@ -218,7 +248,7 @@ fn cs_build_indirect_commands(@builtin(global_invocation_id) gid: vec3<u32>) {
         world_r,
         caster_r
     );
-    emit_csm_cascade(0u, cmd_id, cmd_count, compact_enabled, csm0_vis, desc);
+    emit_csm_cascade(0u, cmd_id, cmd_count, compact_enabled, csm0_vis, desc, csm0_lod);
 
     let csm1_vis = eval_csm_visible(
         cull.csm_planes_1,
@@ -231,7 +261,7 @@ fn cs_build_indirect_commands(@builtin(global_invocation_id) gid: vec3<u32>) {
         world_r,
         caster_r
     );
-    emit_csm_cascade(1u, cmd_id, cmd_count, compact_enabled, csm1_vis, desc);
+    emit_csm_cascade(1u, cmd_id, cmd_count, compact_enabled, csm1_vis, desc, csm1_lod);
 
     let csm2_vis = eval_csm_visible(
         cull.csm_planes_2,
@@ -244,5 +274,5 @@ fn cs_build_indirect_commands(@builtin(global_invocation_id) gid: vec3<u32>) {
         world_r,
         caster_r
     );
-    emit_csm_cascade(2u, cmd_id, cmd_count, compact_enabled, csm2_vis, desc);
+    emit_csm_cascade(2u, cmd_id, cmd_count, compact_enabled, csm2_vis, desc, csm2_lod);
 }

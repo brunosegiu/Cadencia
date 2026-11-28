@@ -75,14 +75,14 @@ fn vs_sky(@builtin(vertex_index) idx: u32) -> SkyOut {
     );
     let p = pos[idx];
     var out: SkyOut;
-    out.clip_pos = vec4<f32>(p, 1.0, 1.0);
+    out.clip_pos = vec4<f32>(p, 0.0, 1.0);
     out.ndc = p;
     return out;
 }
 
 @fragment
 fn fs_sky(in: SkyOut) -> GBufferOut {
-    let world_far = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let world_far = frame.inv_view_proj * vec4<f32>(in.ndc, 0.0, 1.0);
     let dir = normalize(world_far.xyz / world_far.w - frame.camera_pos.xyz);
 
     let y_t = clamp(dir.y * 1.9 + 0.05, 0.0, 1.0);
