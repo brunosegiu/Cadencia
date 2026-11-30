@@ -285,9 +285,12 @@ impl WindowGpuState {
             .await
             .expect("GPU device");
 
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, width, height)
             .expect("surface config");
+        // VSync on by default: AutoVsync picks FifoRelaxed when available, falling back to Fifo
+        // (which every backend is required to support).
+        config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
 
         let assets = AssetBank::load_embedded();
@@ -489,6 +492,87 @@ fn load_window_icon() -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
+#[cfg(target_os = "windows")]
+fn apply_windows_exe_icon(window: &Window) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn LoadImageW(
+            h_inst: isize,
+            name: *const u16,
+            type_: u32,
+            cx: i32,
+            cy: i32,
+            fu_load: u32,
+        ) -> isize;
+        fn SendMessageW(h_wnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+        #[cfg(target_pointer_width = "64")]
+        fn SetClassLongPtrW(h_wnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+        #[cfg(not(target_pointer_width = "64"))]
+        fn SetClassLongW(h_wnd: isize, n_index: i32, dw_new_long: i32) -> u32;
+    }
+
+    const SM_CXICON: i32 = 11;
+    const SM_CYICON: i32 = 12;
+    const SM_CXSMICON: i32 = 49;
+    const SM_CYSMICON: i32 = 50;
+    const IMAGE_ICON: u32 = 1;
+    const LR_DEFAULTSIZE: u32 = 0x0040;
+    const LR_SHARED: u32 = 0x8000;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+    const GCLP_HICON: i32 = -14;
+    const GCLP_HICONSM: i32 = -34;
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win32.hwnd.get();
+
+    unsafe {
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let res_id_1 = 1usize as *const u16;
+        let cx_big = GetSystemMetrics(SM_CXICON);
+        let cy_big = GetSystemMetrics(SM_CYICON);
+        let mut h_big = LoadImageW(hinst, res_id_1, IMAGE_ICON, cx_big, cy_big, LR_SHARED);
+        if h_big == 0 {
+            h_big = LoadImageW(hinst, res_id_1, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+        }
+
+        let cx_sm = GetSystemMetrics(SM_CXSMICON);
+        let cy_sm = GetSystemMetrics(SM_CYSMICON);
+        let mut h_sm = LoadImageW(hinst, res_id_1, IMAGE_ICON, cx_sm, cy_sm, LR_SHARED);
+        if h_sm == 0 {
+            h_sm = h_big;
+        }
+
+        if h_big != 0 {
+            #[cfg(target_pointer_width = "64")]
+            SetClassLongPtrW(hwnd, GCLP_HICON, h_big);
+            #[cfg(not(target_pointer_width = "64"))]
+            SetClassLongW(hwnd, GCLP_HICON, h_big as i32);
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big);
+        }
+        if h_sm != 0 {
+            #[cfg(target_pointer_width = "64")]
+            SetClassLongPtrW(hwnd, GCLP_HICONSM, h_sm);
+            #[cfg(not(target_pointer_width = "64"))]
+            SetClassLongW(hwnd, GCLP_HICONSM, h_sm as i32);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_sm);
+        }
+    }
+}
+
 struct CadenciaApp {
     #[allow(dead_code)]
     initial_level: Option<BiomeId>,
@@ -507,13 +591,29 @@ impl ApplicationHandler for CadenciaApp {
 
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         {
-            let icon = load_window_icon();
+            // Keep window hidden until GPU/world init completes so explorer.exe never times out querying WM_GETICON
+            attrs = attrs.with_visible(false);
+
             #[cfg(target_os = "windows")]
             {
-                use winit::platform::windows::WindowAttributesExtWindows;
-                attrs = attrs.with_taskbar_icon(icon.clone());
+                use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+                let big_icon = winit::window::Icon::from_resource(1, None)
+                    .ok()
+                    .or_else(load_window_icon);
+                let small_icon = winit::window::Icon::from_resource(
+                    1,
+                    Some(winit::dpi::PhysicalSize::new(32, 32)),
+                )
+                .ok()
+                .or_else(|| big_icon.clone());
+                attrs = attrs
+                    .with_taskbar_icon(big_icon)
+                    .with_window_icon(small_icon);
             }
-            attrs = attrs.with_window_icon(icon);
+            #[cfg(not(target_os = "windows"))]
+            {
+                attrs = attrs.with_window_icon(load_window_icon());
+            }
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -531,12 +631,22 @@ impl ApplicationHandler for CadenciaApp {
 
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
 
+        #[cfg(target_os = "windows")]
+        apply_windows_exe_icon(&window);
+
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let window_ref = window.clone();
             self.state = Some(pollster::block_on(WindowGpuState::init(
                 window,
                 self.initial_level,
             )));
+            #[cfg(not(target_os = "android"))]
+            {
+                window_ref.set_visible(true);
+                #[cfg(target_os = "windows")]
+                apply_windows_exe_icon(&window_ref);
+            }
         }
 
         #[cfg(target_arch = "wasm32")]
