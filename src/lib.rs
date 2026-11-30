@@ -507,7 +507,13 @@ impl ApplicationHandler for CadenciaApp {
 
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         {
-            attrs = attrs.with_window_icon(load_window_icon());
+            let icon = load_window_icon();
+            #[cfg(target_os = "windows")]
+            {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attrs = attrs.with_taskbar_icon(icon.clone());
+            }
+            attrs = attrs.with_window_icon(icon);
         }
 
         #[cfg(target_arch = "wasm32")]
