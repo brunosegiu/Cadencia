@@ -479,6 +479,16 @@ impl WindowGpuState {
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn load_window_icon() -> Option<winit::window::Icon> {
+    let bytes = include_bytes!("../assets/icons/icon_256.png");
+    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    let (w, h) = img.dimensions();
+    winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
 struct CadenciaApp {
     #[allow(dead_code)]
     initial_level: Option<BiomeId>,
@@ -494,6 +504,11 @@ impl ApplicationHandler for CadenciaApp {
         let mut attrs = Window::default_attributes()
             .with_title("Cadencia")
             .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 960.0));
+
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            attrs = attrs.with_window_icon(load_window_icon());
+        }
 
         #[cfg(target_arch = "wasm32")]
         {
@@ -929,4 +944,17 @@ pub fn render_headless_screenshot_at_distance(
     image::save_buffer(out_path, &pixels, width, height, image::ColorType::Rgba8)
         .map_err(|e| format!("save_buffer: {e}"))?;
     Ok(())
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+mod tests {
+    use super::load_window_icon;
+
+    #[test]
+    fn app_window_icon_decodes_cleanly() {
+        assert!(
+            load_window_icon().is_some(),
+            "Embedded 256x256 PNG window icon must decode cleanly"
+        );
+    }
 }

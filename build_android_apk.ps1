@@ -29,11 +29,15 @@ if (Test-Path $apkBuildDir) {
 }
 New-Item -ItemType Directory -Path "$apkBuildDir\staging\lib\arm64-v8a" -Force | Out-Null
 
-Write-Host "==> 2. Linking AndroidManifest.xml with aapt2..."
+Write-Host "==> 2a. Compiling Android resources with aapt2..."
+& "$buildTools\aapt2.exe" compile --dir "android\res" -o "$apkBuildDir\res.zip"
+
+Write-Host "==> 2b. Linking AndroidManifest.xml and resources with aapt2..."
 & "$buildTools\aapt2.exe" link `
     -o "$apkBuildDir\unaligned.apk" `
     --manifest "android\AndroidManifest.xml" `
-    -I "$platformJar"
+    -I "$platformJar" `
+    "$apkBuildDir\res.zip"
 
 Write-Host "==> 3. Stripping debug symbols & packaging lib/arm64-v8a/libcadencia_lib.so..."
 & "$ndkBin\llvm-strip.exe" --strip-unneeded -o "$apkBuildDir\staging\lib\arm64-v8a\libcadencia_lib.so" "$soPath"
