@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -20,7 +20,7 @@ use crate::assets::AssetBank;
 use crate::hardware::simulator::SimulatedHardware;
 use crate::hardware::{HardwareProvider, TelemetrySample, TrainerMode};
 use crate::physics::{compute_draft_factor, step_physics, PhysicsParams, RiderPhysicsState};
-use crate::renderer::{CameraMode, GraphicsSettings, LigneClaireRenderer};
+use crate::renderer::{CameraMode, CameraOrbit, GraphicsSettings, LigneClaireRenderer};
 use crate::ui::{draw_ui, AppScreen, HudState};
 use crate::world::riders::{
     default_player_profile, spawn_ai_peloton, spawn_biome_animals, step_ai_peloton, step_animals,
@@ -40,6 +40,7 @@ pub struct CadenciaSim {
     pub ai_riders: Vec<AiRider>,
     pub animals: Vec<DynamicAnimal>,
     pub camera_mode: CameraMode,
+    pub camera_orbit: CameraOrbit,
     pub graphics_settings: GraphicsSettings,
     pub sim_hw: SimulatedHardware,
     pub ble_hw: Option<Box<dyn HardwareProvider>>,
@@ -97,6 +98,7 @@ impl CadenciaSim {
             ai_riders,
             animals,
             camera_mode: eff_camera,
+            camera_orbit: CameraOrbit::default(),
             graphics_settings: GraphicsSettings::default(),
             sim_hw: SimulatedHardware::default(),
             ble_hw,
@@ -126,12 +128,14 @@ impl CadenciaSim {
         );
         self.ai_riders = spawn_ai_peloton(self.spline.hero_start_dist_m, self.spline.total_length_m);
         self.animals = spawn_biome_animals(self.biome, &self.spline);
+        self.camera_orbit.reset();
     }
 
     pub fn launch_world(&mut self, world: BiomeId, renderer: Option<(&wgpu::Device, &mut LigneClaireRenderer)>) {
         self.switch_biome(world, renderer);
         self.screen = AppScreen::InGame;
         self.camera_mode = CameraMode::Chase;
+        self.camera_orbit.reset();
         self.hud_state.menu_open = false;
     }
 
@@ -139,6 +143,7 @@ impl CadenciaSim {
         let was_in_game = self.screen == AppScreen::InGame;
         self.screen = next_screen;
         self.hud_state.menu_open = false;
+        self.camera_orbit.reset();
         if next_screen == AppScreen::InGame {
             if matches!(self.camera_mode, CameraMode::MainMenu | CameraMode::GearEditor) {
                 self.camera_mode = CameraMode::Chase;
@@ -229,6 +234,11 @@ impl CadenciaSim {
         }
     }
 
+    pub fn cycle_camera_mode(&mut self, next: CameraMode) {
+        self.camera_mode = next;
+        self.camera_orbit.reset();
+    }
+
     pub fn ble_status(&self) -> String {
         if self.use_simulator {
             self.sim_hw.status_text()
@@ -236,6 +246,179 @@ impl CadenciaSim {
             ble.status_text()
         } else {
             "BLE compiled without `ble` feature".to_owned()
+        }
+    }
+}
+
+pub const TOUCH_SWIPE_DEADZONE_PX: f64 = 6.0;
+
+#[derive(Debug, Clone, Default)]
+pub struct OrbitInputState {
+    pub middle_dragging: bool,
+    pub last_cursor_pos: Option<(f64, f64)>,
+    /// `(touch_id, last_pos_phys, start_pos_phys, swipe_started)`
+    pub active_touch: Option<(u64, (f64, f64), (f64, f64), bool)>,
+}
+
+impl OrbitInputState {
+    pub fn on_focus_lost(&mut self) {
+        self.middle_dragging = false;
+        self.active_touch = None;
+    }
+
+    pub fn on_middle_button(
+        &mut self,
+        state: ElementState,
+        screen: AppScreen,
+        menu_open: bool,
+        pointer_blocked: bool,
+    ) {
+        match state {
+            ElementState::Pressed => {
+                if screen == AppScreen::InGame && !menu_open && !pointer_blocked {
+                    self.middle_dragging = true;
+                }
+            }
+            ElementState::Released => {
+                self.middle_dragging = false;
+            }
+        }
+    }
+
+    pub fn on_cursor_moved(
+        &mut self,
+        pos: (f64, f64),
+        screen: AppScreen,
+        menu_open: bool,
+        scale_factor: f64,
+        camera_orbit: &mut CameraOrbit,
+    ) -> bool {
+        let prev = self.last_cursor_pos.replace(pos);
+        if !self.middle_dragging || menu_open || screen != AppScreen::InGame {
+            if menu_open || screen != AppScreen::InGame {
+                self.middle_dragging = false;
+            }
+            return false;
+        }
+        let Some(prev_pos) = prev else {
+            return false;
+        };
+        let scale = scale_factor.max(0.5);
+        let dx = ((pos.0 - prev_pos.0) / scale) as f32;
+        let dy = ((pos.1 - prev_pos.1) / scale) as f32;
+        if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
+            return false;
+        }
+        camera_orbit.apply_drag(dx, dy);
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_touch(
+        &mut self,
+        id: u64,
+        phase: TouchPhase,
+        pos: (f64, f64),
+        screen: AppScreen,
+        menu_open: bool,
+        pointer_blocked: bool,
+        scale_factor: f64,
+        camera_orbit: &mut CameraOrbit,
+    ) -> bool {
+        if screen != AppScreen::InGame || menu_open {
+            self.active_touch = None;
+            return false;
+        }
+        let scale = scale_factor.max(0.5);
+        match phase {
+            TouchPhase::Started => {
+                if self.active_touch.is_none() && !pointer_blocked {
+                    self.active_touch = Some((id, pos, pos, false));
+                }
+                false
+            }
+            TouchPhase::Moved => {
+                let Some((active_id, last_pos, start_pos, swipe_started)) =
+                    self.active_touch.as_mut()
+                else {
+                    return false;
+                };
+                if *active_id != id {
+                    return false;
+                }
+                let dx_phys = pos.0 - last_pos.0;
+                let dy_phys = pos.1 - last_pos.1;
+                *last_pos = pos;
+                if !*swipe_started {
+                    let total_dx = (pos.0 - start_pos.0) / scale;
+                    let total_dy = (pos.1 - start_pos.1) / scale;
+                    if (total_dx * total_dx + total_dy * total_dy).sqrt() >= TOUCH_SWIPE_DEADZONE_PX
+                    {
+                        *swipe_started = true;
+                    }
+                }
+                if *swipe_started {
+                    let dx = (dx_phys / scale) as f32;
+                    let dy = (dy_phys / scale) as f32;
+                    if dx.abs() >= 1e-6 || dy.abs() >= 1e-6 {
+                        camera_orbit.apply_drag(dx, dy);
+                        return true;
+                    }
+                }
+                false
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                if let Some((active_id, _, _, _)) = self.active_touch {
+                    if active_id == id {
+                        self.active_touch = None;
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_window_event(
+        &mut self,
+        event: &WindowEvent,
+        screen: AppScreen,
+        menu_open: bool,
+        pointer_blocked: bool,
+        scale_factor: f64,
+        camera_orbit: &mut CameraOrbit,
+    ) -> bool {
+        match event {
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                self.on_middle_button(*state, screen, menu_open, pointer_blocked);
+                false
+            }
+            WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(
+                (position.x, position.y),
+                screen,
+                menu_open,
+                scale_factor,
+                camera_orbit,
+            ),
+            WindowEvent::Touch(t) => self.on_touch(
+                t.id,
+                t.phase,
+                (t.location.x, t.location.y),
+                screen,
+                menu_open,
+                pointer_blocked,
+                scale_factor,
+                camera_orbit,
+            ),
+            WindowEvent::Focused(false) => {
+                self.on_focus_lost();
+                false
+            }
+            _ => false,
         }
     }
 }
@@ -250,6 +433,7 @@ struct WindowGpuState {
     egui_ctx: egui::Context,
     egui_winit: egui_winit::State,
     sim: CadenciaSim,
+    orbit_input: OrbitInputState,
     last_frame: Instant,
     save_screenshot_flag: bool,
 }
@@ -327,9 +511,35 @@ impl WindowGpuState {
             egui_ctx,
             egui_winit,
             sim,
+            orbit_input: OrbitInputState::default(),
             last_frame: Instant::now(),
             save_screenshot_flag: false,
         }
+    }
+
+    fn handle_orbit_window_event(&mut self, event: &WindowEvent, egui_consumed: bool) -> bool {
+        let pointer_blocked = match event {
+            WindowEvent::Touch(t) if t.phase == TouchPhase::Started => {
+                let ppp = self.egui_ctx.pixels_per_point().max(0.5) as f64;
+                let touch_pos =
+                    egui::pos2((t.location.x / ppp) as f32, (t.location.y / ppp) as f32);
+                self.egui_ctx.egui_is_using_pointer()
+                    || self
+                        .egui_ctx
+                        .layer_id_at(touch_pos)
+                        .is_some_and(|layer| layer.order != egui::Order::Background)
+            }
+            _ => egui_consumed || self.egui_ctx.is_pointer_over_egui(),
+        };
+        let scale_factor = self.window.scale_factor();
+        self.orbit_input.handle_window_event(
+            event,
+            self.sim.screen,
+            self.sim.hud_state.menu_open,
+            pointer_blocked,
+            scale_factor,
+            &mut self.sim.camera_orbit,
+        )
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -387,7 +597,7 @@ impl WindowGpuState {
             }
             if let Some(c) = act.cycle_camera {
                 if self.sim.screen == AppScreen::InGame {
-                    self.sim.camera_mode = c;
+                    self.sim.cycle_camera_mode(c);
                 }
             }
             if act.start_ble_scan {
@@ -459,6 +669,7 @@ impl WindowGpuState {
             &self.sim.ai_riders,
             &self.sim.animals,
             self.sim.camera_mode,
+            self.sim.camera_orbit,
             self.sim.hud_state.gear_preview_yaw,
             &self.sim.graphics_settings,
             self.sim.time_s,
@@ -679,6 +890,9 @@ impl ApplicationHandler for CadenciaApp {
             _ => None,
         };
         let resp = st.egui_winit.on_window_event(&st.window, &event);
+        if st.handle_orbit_window_event(&event, resp.consumed) {
+            st.window.request_redraw();
+        }
         if matches!(
             touch_phase,
             Some(winit::event::TouchPhase::Started | winit::event::TouchPhase::Ended)
@@ -715,7 +929,8 @@ impl ApplicationHandler for CadenciaApp {
                             AppScreen::MainMenu => {}
                         },
                         KeyCode::KeyC if st.sim.screen == AppScreen::InGame => {
-                            st.sim.camera_mode = st.sim.camera_mode.next();
+                            let next = st.sim.camera_mode.next();
+                            st.sim.cycle_camera_mode(next);
                         }
                         KeyCode::KeyM if st.sim.screen == AppScreen::InGame => {
                             st.sim.hud_state.menu_open = !st.sim.hud_state.menu_open;
@@ -804,6 +1019,9 @@ pub fn run_web() {
                 return;
             };
             let resp = st.egui_winit.on_window_event(&st.window, &ev);
+            if st.handle_orbit_window_event(&ev, resp.consumed) {
+                st.window.request_redraw();
+            }
             if resp.consumed {
                 return;
             }
@@ -855,6 +1073,8 @@ pub struct HeadlessGearOptions {
     pub headgear_style: Option<crate::customization::HeadgearStyle>,
     pub gear_tab: Option<crate::customization::GearTab>,
     pub gear_yaw: Option<f32>,
+    pub cam_yaw_deg: Option<f32>,
+    pub cam_pitch_deg: Option<f32>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -964,6 +1184,12 @@ pub fn render_headless_screenshot_with_options(
     if let Some(yaw) = gear_opts.gear_yaw {
         sim.hud_state.gear_preview_yaw = yaw;
     }
+    if let Some(yaw_deg) = gear_opts.cam_yaw_deg {
+        sim.camera_orbit.yaw_rad = yaw_deg.to_radians();
+    }
+    if let Some(pitch_deg) = gear_opts.cam_pitch_deg {
+        sim.camera_orbit.pitch_rad = pitch_deg.to_radians();
+    }
     renderer.upload_world(&device, &sim.world_geo);
 
     let out_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -1048,6 +1274,7 @@ pub fn render_headless_screenshot_with_options(
             &sim.ai_riders,
             &sim.animals,
             sim.camera_mode,
+            sim.camera_orbit,
             sim.hud_state.gear_preview_yaw,
             &sim.graphics_settings,
             sim.time_s,
@@ -1127,6 +1354,232 @@ pub fn render_headless_screenshot_with_options(
     image::save_buffer(out_path, &pixels, width, height, image::ColorType::Rgba8)
         .map_err(|e| format!("save_buffer: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod orbit_input_tests {
+    use super::*;
+
+    #[test]
+    fn touch_swipe_respects_deadzone_single_finger_and_clears_cleanly() {
+        let mut input = OrbitInputState::default();
+        let mut orbit = CameraOrbit::default();
+        let scale = 2.0_f64; // HiDPI 2x
+
+        // Touch start on open 3D viewport
+        assert!(!input.on_touch(
+            1,
+            TouchPhase::Started,
+            (200.0, 200.0),
+            AppScreen::InGame,
+            false,
+            false,
+            scale,
+            &mut orbit,
+        ));
+        assert!(input.active_touch.is_some());
+
+        // Move 8 physical px = 4 logical px (< 6px deadzone): must NOT orbit yet
+        assert!(!input.on_touch(
+            1,
+            TouchPhase::Moved,
+            (208.0, 200.0),
+            AppScreen::InGame,
+            false,
+            false,
+            scale,
+            &mut orbit,
+        ));
+        assert!(orbit.is_zero(), "movement inside 6px deadzone must not move camera");
+
+        // Second finger touching down and moving must be completely ignored
+        assert!(!input.on_touch(
+            2,
+            TouchPhase::Started,
+            (400.0, 400.0),
+            AppScreen::InGame,
+            false,
+            false,
+            scale,
+            &mut orbit,
+        ));
+        assert!(!input.on_touch(
+            2,
+            TouchPhase::Moved,
+            (600.0, 400.0),
+            AppScreen::InGame,
+            false,
+            false,
+            scale,
+            &mut orbit,
+        ));
+        assert!(orbit.is_zero(), "second finger must be ignored");
+        // Second finger ending must NOT release first finger
+        assert!(!input.on_touch(
+            2,
+            TouchPhase::Ended,
+            (600.0, 400.0),
+            AppScreen::InGame,
+            false,
+            false,
+            scale,
+            &mut orbit,
+        ));
+        assert_eq!(input.active_touch.map(|t| t.0), Some(1));
+
+        // First finger moves another 20 physical px = +10 logical px (total 14 logical px >= 6px)
+        assert!(input.on_touch(
+            1,
+            TouchPhase::Moved,
+            (228.0, 220.0),
+            AppScreen::InGame,
+            false,
+            false,
+            scale,
+            &mut orbit,
+        ));
+        assert!(!orbit.is_zero());
+        assert!(orbit.yaw_rad < 0.0, "swiping right updates yaw smoothly");
+        assert!(orbit.pitch_rad > 0.0, "swiping down raises camera pitch");
+
+        // Ended clears active touch cleanly
+        input.on_touch(
+            1,
+            TouchPhase::Ended,
+            (228.0, 220.0),
+            AppScreen::InGame,
+            false,
+            false,
+            scale,
+            &mut orbit,
+        );
+        assert!(input.active_touch.is_none());
+
+        // Cancelled also clears cleanly
+        input.on_touch(
+            3,
+            TouchPhase::Started,
+            (100.0, 100.0),
+            AppScreen::InGame,
+            false,
+            false,
+            1.0,
+            &mut orbit,
+        );
+        assert!(input.active_touch.is_some());
+        input.on_touch(
+            3,
+            TouchPhase::Cancelled,
+            (100.0, 100.0),
+            AppScreen::InGame,
+            false,
+            false,
+            1.0,
+            &mut orbit,
+        );
+        assert!(input.active_touch.is_none());
+
+        // Focused(false) clears active touch & middle drag so drags never stick
+        input.on_touch(
+            4,
+            TouchPhase::Started,
+            (100.0, 100.0),
+            AppScreen::InGame,
+            false,
+            false,
+            1.0,
+            &mut orbit,
+        );
+        input.middle_dragging = true;
+        input.on_focus_lost();
+        assert!(input.active_touch.is_none());
+        assert!(!input.middle_dragging);
+    }
+
+    #[test]
+    fn middle_mouse_drag_orbits_and_resets_on_camera_and_screen_transitions() {
+        let mut input = OrbitInputState::default();
+        let mut orbit = CameraOrbit::default();
+
+        // Prime cursor position
+        assert!(!input.on_cursor_moved(
+            (300.0, 300.0),
+            AppScreen::InGame,
+            false,
+            1.0,
+            &mut orbit,
+        ));
+
+        // Blocked by egui UI: middle press must NOT start dragging
+        input.on_middle_button(ElementState::Pressed, AppScreen::InGame, false, true);
+        assert!(!input.middle_dragging);
+
+        // Unblocked in-game middle press starts drag
+        input.on_middle_button(ElementState::Pressed, AppScreen::InGame, false, false);
+        assert!(input.middle_dragging);
+
+        // Dragging updates orbit
+        assert!(input.on_cursor_moved(
+            (400.0, 340.0),
+            AppScreen::InGame,
+            false,
+            1.0,
+            &mut orbit,
+        ));
+        assert!(!orbit.is_zero());
+        assert!(
+            (orbit.yaw_rad - (-100.0 * crate::renderer::CAMERA_ORBIT_YAW_SENSITIVITY)).abs() < 1e-5
+        );
+        assert!(
+            (orbit.pitch_rad - (40.0 * crate::renderer::CAMERA_ORBIT_PITCH_SENSITIVITY)).abs() < 1e-5
+        );
+
+        // Releasing stops drag
+        input.on_middle_button(ElementState::Released, AppScreen::InGame, false, false);
+        assert!(!input.middle_dragging);
+        let prev_orbit = orbit;
+        assert!(!input.on_cursor_moved(
+            (500.0, 380.0),
+            AppScreen::InGame,
+            false,
+            1.0,
+            &mut orbit,
+        ));
+        assert_eq!(orbit, prev_orbit);
+
+        // AvatarEditor middle drag is owned exclusively by gear.rs turntable (no double-rotation)
+        input.on_middle_button(ElementState::Pressed, AppScreen::AvatarEditor, false, false);
+        assert!(!input.middle_dragging);
+        assert!(!input.on_cursor_moved(
+            (550.0, 380.0),
+            AppScreen::AvatarEditor,
+            false,
+            1.0,
+            &mut orbit,
+        ));
+        assert_eq!(orbit, prev_orbit);
+
+        // Verify CadenciaSim resets camera_orbit on camera cycle, switch_biome, launch_world, navigate_to
+        let mut sim = CadenciaSim::new(BiomeId::MountainClimb, CameraMode::Chase);
+        sim.camera_orbit.apply_drag(120.0, 30.0);
+        assert!(!sim.camera_orbit.is_zero());
+        let next_cam = sim.camera_mode.next();
+        sim.cycle_camera_mode(next_cam);
+        assert!(sim.camera_orbit.is_zero());
+        assert_eq!(sim.camera_mode, CameraMode::Close);
+
+        sim.camera_orbit.apply_drag(80.0, -20.0);
+        sim.switch_biome(BiomeId::CoastalPromenade, None);
+        assert!(sim.camera_orbit.is_zero());
+
+        sim.camera_orbit.apply_drag(80.0, -20.0);
+        sim.launch_world(BiomeId::RollingRuralGravel, None);
+        assert!(sim.camera_orbit.is_zero());
+
+        sim.camera_orbit.apply_drag(80.0, -20.0);
+        sim.navigate_to(AppScreen::MainMenu, None);
+        assert!(sim.camera_orbit.is_zero());
+    }
 }
 
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]

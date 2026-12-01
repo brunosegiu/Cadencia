@@ -131,6 +131,18 @@ fn main() {
                     }
                     i += 2;
                 }
+                "--cam-yaw" if i + 1 < args.len() => {
+                    if let Ok(y) = args[i + 1].parse::<f32>() {
+                        gear_opts.cam_yaw_deg = Some(y);
+                    }
+                    i += 2;
+                }
+                "--cam-pitch" if i + 1 < args.len() => {
+                    if let Ok(p) = args[i + 1].parse::<f32>() {
+                        gear_opts.cam_pitch_deg = Some(p);
+                    }
+                    i += 2;
+                }
                 _ => i += 1,
             }
         }

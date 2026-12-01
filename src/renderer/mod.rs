@@ -174,6 +174,141 @@ impl CameraMode {
     }
 }
 
+pub const CAMERA_ORBIT_YAW_SENSITIVITY: f32 = 0.0065;
+pub const CAMERA_ORBIT_PITCH_SENSITIVITY: f32 = 0.005;
+pub const CAMERA_ORBIT_PITCH_MIN: f32 = -0.45;
+pub const CAMERA_ORBIT_PITCH_MAX: f32 = 0.95;
+
+fn wrap_angle_pi(rad: f32) -> f32 {
+    let pi = std::f32::consts::PI;
+    if rad > -pi && rad <= pi {
+        return rad;
+    }
+    let tau = std::f32::consts::TAU;
+    let wrapped = (rad + pi).rem_euclid(tau) - pi;
+    if wrapped <= -pi {
+        wrapped + tau
+    } else {
+        wrapped
+    }
+}
+
+/// Interactive spherical orbit offsets around the cyclist (in radians), driven by
+/// middle-mouse drag or touchscreen swipe.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CameraOrbit {
+    pub yaw_rad: f32,
+    pub pitch_rad: f32,
+}
+
+impl CameraOrbit {
+    pub fn is_zero(self) -> bool {
+        self.yaw_rad.abs() < 1e-5 && self.pitch_rad.abs() < 1e-5
+    }
+
+    pub fn reset(&mut self) {
+        self.yaw_rad = 0.0;
+        self.pitch_rad = 0.0;
+    }
+
+    /// Updates horizontal yaw (wrapped smoothly to `(-PI, PI]`) and vertical pitch
+    /// (clamped to `[-0.45, 0.95]` rad) from a pointer/touch drag delta in logical pixels.
+    /// Dragging right orbits the scene right (matching Gear Editor turntable feel);
+    /// dragging down raises the camera higher and dragging up lowers it.
+    pub fn apply_drag(&mut self, dx_logical: f32, dy_logical: f32) {
+        self.yaw_rad = wrap_angle_pi(self.yaw_rad - dx_logical * CAMERA_ORBIT_YAW_SENSITIVITY);
+        self.pitch_rad = (self.pitch_rad + dy_logical * CAMERA_ORBIT_PITCH_SENSITIVITY)
+            .clamp(CAMERA_ORBIT_PITCH_MIN, CAMERA_ORBIT_PITCH_MAX);
+    }
+}
+
+/// Applies `orbit` offsets to the base camera pose for the active [`CameraMode`].
+///
+/// Returns `(base_pos, base_target)` bit-identically when `orbit.is_zero()` or in
+/// menu/gear-editor showcase modes.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_camera_orbit(
+    camera_mode: CameraMode,
+    base_pos: Vec3,
+    base_target: Vec3,
+    player_pos: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    orbit: CameraOrbit,
+) -> (Vec3, Vec3) {
+    if orbit.is_zero() {
+        return (base_pos, base_target);
+    }
+
+    let fwd = forward.normalize_or_zero();
+    let rgt = right.normalize_or_zero();
+    let up_n = up.normalize_or_zero();
+
+    match camera_mode {
+        CameraMode::MainMenu | CameraMode::GearEditor => (base_pos, base_target),
+        CameraMode::Chase
+        | CameraMode::Close
+        | CameraMode::Wide
+        | CameraMode::Side
+        | CameraMode::TurnaroundBack
+        | CameraMode::TurnaroundBack34
+        | CameraMode::TurnaroundFront34 => {
+            let pivot = player_pos + up_n * 1.02;
+            let offset = base_pos - pivot;
+            let dist = offset.length().max(0.5);
+
+            let ox = offset.dot(rgt);
+            let oy = offset.dot(up_n);
+            let oz = offset.dot(fwd);
+            let horiz = (ox * ox + oz * oz).sqrt().max(1e-4);
+
+            let base_yaw = ox.atan2(-oz);
+            let base_pitch = oy.atan2(horiz);
+
+            let yaw = base_yaw + orbit.yaw_rad;
+            let pitch = (base_pitch + orbit.pitch_rad).clamp(0.06, 1.25);
+
+            let cos_p = pitch.cos();
+            let sin_p = pitch.sin();
+            let orbited_offset = rgt * (dist * cos_p * yaw.sin())
+                + up_n * (dist * sin_p)
+                - fwd * (dist * cos_p * yaw.cos());
+            let mut cam_pos = pivot + orbited_offset;
+
+            let min_y = player_pos.y + 0.35;
+            if cam_pos.y < min_y {
+                cam_pos.y = min_y;
+            }
+
+            let blend = ((orbit.yaw_rad.abs() + orbit.pitch_rad.abs()) * 4.0).clamp(0.0, 1.0);
+            let cam_target = base_target.lerp(pivot, blend);
+            (cam_pos, cam_target)
+        }
+        CameraMode::FirstPerson | CameraMode::ChestPov => {
+            let base_dir = base_target - base_pos;
+            let look_dist = base_dir.length().max(1.0);
+            let dir_n = base_dir / look_dist;
+
+            let dx = dir_n.dot(rgt);
+            let dy = dir_n.dot(up_n);
+            let dz = dir_n.dot(fwd);
+            let horiz = (dx * dx + dz * dz).sqrt().max(1e-4);
+
+            let base_yaw = dx.atan2(dz);
+            let base_pitch = dy.atan2(horiz);
+
+            let yaw = base_yaw + orbit.yaw_rad.clamp(-1.4, 1.4);
+            let pitch = (base_pitch + orbit.pitch_rad.clamp(-0.55, 0.55)).clamp(-1.25, 1.25);
+
+            let cos_p = pitch.cos();
+            let sin_p = pitch.sin();
+            let new_dir = rgt * (cos_p * yaw.sin()) + up_n * sin_p + fwd * (cos_p * yaw.cos());
+            (base_pos, base_pos + new_dir * look_dist)
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct FrameUniforms {
@@ -2374,6 +2509,7 @@ impl LigneClaireRenderer {
         ai_riders: &[AiRider],
         animals: &[DynamicAnimal],
         camera_mode: CameraMode,
+        camera_orbit: CameraOrbit,
         gear_preview_yaw: f32,
         graphics: &GraphicsSettings,
         time_s: f32,
@@ -2402,7 +2538,7 @@ impl LigneClaireRenderer {
         let right = player_sample.right;
         let up = player_sample.up;
 
-        let (cam_pos, cam_target, base_fov_deg) = match camera_mode {
+        let (base_cam_pos, base_cam_target, base_fov_deg) = match camera_mode {
             CameraMode::MainMenu => (
                 player_pos - forward * 4.55 - right * 0.42 + up * 1.62,
                 player_pos + forward * 19.5 - right * 0.48 + up * 1.46,
@@ -2462,6 +2598,16 @@ impl LigneClaireRenderer {
                 (eye, eye + forward * 10.0 - up * 4.88, 76.0)
             }
         };
+        let (cam_pos, cam_target) = apply_camera_orbit(
+            camera_mode,
+            base_cam_pos,
+            base_cam_target,
+            player_pos,
+            forward,
+            right,
+            up,
+            camera_orbit,
+        );
         let fov_deg = (base_fov_deg + graphics.fov_offset_deg).clamp(32.0, 80.0);
 
         let aspect = target_width.max(1) as f32 / target_height.max(1) as f32;
@@ -3519,6 +3665,206 @@ mod tests {
             assert!(frustum.intersects_sphere(Vec3::new(0.0, 0.0, -50.0), 0.5));
             assert!(frustum.intersects_sphere(Vec3::new(0.0, 0.0, -1800.0), 0.5));
             assert!(!frustum.intersects_sphere(Vec3::new(0.0, 0.0, -(far + 20.0)), 1.0));
+        }
+    }
+
+    #[test]
+    fn camera_orbit_zero_is_exact_identity_across_all_modes() {
+        let player_pos = Vec3::new(12.0, 45.0, -30.0);
+        let forward = Vec3::new(0.0, 0.08, -0.9968).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward).normalize();
+        let base_pos = player_pos - forward * 4.45 + up * 1.94 + right * 0.02;
+        let base_target = player_pos + forward * 15.5 + up * 0.85;
+        let zero = CameraOrbit::default();
+        assert!(zero.is_zero());
+
+        for mode in [
+            CameraMode::MainMenu,
+            CameraMode::GearEditor,
+            CameraMode::Chase,
+            CameraMode::Close,
+            CameraMode::Wide,
+            CameraMode::Side,
+            CameraMode::FirstPerson,
+            CameraMode::ChestPov,
+            CameraMode::TurnaroundBack,
+            CameraMode::TurnaroundBack34,
+            CameraMode::TurnaroundFront34,
+        ] {
+            let (pos, tgt) = apply_camera_orbit(
+                mode,
+                base_pos,
+                base_target,
+                player_pos,
+                forward,
+                right,
+                up,
+                zero,
+            );
+            assert_eq!(pos.to_array(), base_pos.to_array(), "mode={mode:?} pos");
+            assert_eq!(tgt.to_array(), base_target.to_array(), "mode={mode:?} target");
+        }
+    }
+
+    #[test]
+    fn camera_orbit_third_person_preserves_distance_centers_rider_and_clamps_ground() {
+        let player_pos = Vec3::new(5.0, 20.0, -10.0);
+        let forward = Vec3::NEG_Z;
+        let right = Vec3::X;
+        let up = Vec3::Y;
+        let base_pos = player_pos - forward * 4.45 + up * 1.94 + right * 0.02;
+        let base_target = player_pos + forward * 15.5 + up * 0.85;
+        let pivot = player_pos + up * 1.02;
+        let base_dist = (base_pos - pivot).length();
+
+        for yaw_deg in [-90.0_f32, 90.0, 180.0] {
+            let orbit = CameraOrbit {
+                yaw_rad: yaw_deg.to_radians(),
+                pitch_rad: 0.0,
+            };
+            let (pos, tgt) = apply_camera_orbit(
+                CameraMode::Chase,
+                base_pos,
+                base_target,
+                player_pos,
+                forward,
+                right,
+                up,
+                orbit,
+            );
+            assert!(
+                (pos.distance(pivot) - base_dist).abs() < 1e-3,
+                "yaw {yaw_deg} deg must preserve pivot distance: got {}, expected {}",
+                pos.distance(pivot),
+                base_dist
+            );
+            assert!(
+                tgt.distance(pivot) < 1e-4,
+                "yaw {yaw_deg} deg must center target on rider pivot"
+            );
+            assert!(pos.y >= player_pos.y + 0.35);
+        }
+
+        // Verify +90 deg moves camera to +right, -90 deg to -right, 180 deg in front (+forward)
+        let (pos_r, _) = apply_camera_orbit(
+            CameraMode::Chase,
+            base_pos,
+            base_target,
+            player_pos,
+            forward,
+            right,
+            up,
+            CameraOrbit {
+                yaw_rad: std::f32::consts::FRAC_PI_2,
+                pitch_rad: 0.0,
+            },
+        );
+        assert!((pos_r - pivot).dot(right) > 4.0);
+
+        let (pos_f, _) = apply_camera_orbit(
+            CameraMode::Chase,
+            base_pos,
+            base_target,
+            player_pos,
+            forward,
+            right,
+            up,
+            CameraOrbit {
+                yaw_rad: std::f32::consts::PI,
+                pitch_rad: 0.0,
+            },
+        );
+        assert!((pos_f - pivot).dot(forward) > 4.0);
+
+        // Extreme downward/upward pitch drags clamp safely without ground clipping or pole flip
+        let mut orbit_low = CameraOrbit::default();
+        orbit_low.apply_drag(0.0, -5000.0);
+        assert_eq!(orbit_low.pitch_rad, CAMERA_ORBIT_PITCH_MIN);
+
+        // Even on a steep 20% climb, camera never drops below player_pos.y + 0.35
+        let steep_fwd = Vec3::new(0.0, 0.20, -0.98).normalize();
+        let steep_right = steep_fwd.cross(Vec3::Y).normalize();
+        let steep_up = steep_right.cross(steep_fwd).normalize();
+        let steep_base = player_pos - steep_fwd * 4.45 + steep_up * 1.94;
+        let (low_pos, _) = apply_camera_orbit(
+            CameraMode::Chase,
+            steep_base,
+            base_target,
+            player_pos,
+            steep_fwd,
+            steep_right,
+            steep_up,
+            orbit_low,
+        );
+        assert!(
+            low_pos.y >= player_pos.y + 0.35 - 1e-5,
+            "low_pos.y={} below safety floor {}",
+            low_pos.y,
+            player_pos.y + 0.35
+        );
+
+        let mut orbit_high = CameraOrbit::default();
+        orbit_high.apply_drag(0.0, 5000.0);
+        assert_eq!(orbit_high.pitch_rad, CAMERA_ORBIT_PITCH_MAX);
+        let (high_pos, _) = apply_camera_orbit(
+            CameraMode::Chase,
+            base_pos,
+            base_target,
+            player_pos,
+            forward,
+            right,
+            up,
+            orbit_high,
+        );
+        let high_dir = (high_pos - pivot).normalize();
+        assert!(high_dir.y < 1.25_f32.sin() + 1e-4, "must stay below pole");
+        assert!(high_dir.y > 0.6, "high pitch must raise camera");
+    }
+
+    #[test]
+    fn camera_orbit_first_person_rotates_look_and_menu_modes_stay_unchanged() {
+        let player_pos = Vec3::ZERO;
+        let forward = Vec3::NEG_Z;
+        let right = Vec3::X;
+        let up = Vec3::Y;
+        let eye = player_pos + up * 1.58 + forward * 0.25;
+        let base_target = player_pos + forward * 22.0 + up * 1.25;
+        let orbit = CameraOrbit {
+            yaw_rad: 2.5,   // exceeds 1.4 clamp
+            pitch_rad: 1.5, // exceeds 0.55 clamp
+        };
+
+        let (fp_pos, fp_tgt) = apply_camera_orbit(
+            CameraMode::FirstPerson,
+            eye,
+            base_target,
+            player_pos,
+            forward,
+            right,
+            up,
+            orbit,
+        );
+        assert_eq!(fp_pos, eye, "first-person eye position must stay fixed");
+        let look_dir = (fp_tgt - fp_pos).normalize();
+        assert!(look_dir.dot(right) > 0.7, "positive yaw looks right");
+        assert!(look_dir.dot(up) > 0.3, "positive pitch looks up");
+        assert!(look_dir.dot(forward) > 0.0, "yaw clamped within +-1.4 rad keeps forward > 0");
+
+        // MainMenu and GearEditor ignore CameraOrbit
+        for mode in [CameraMode::MainMenu, CameraMode::GearEditor] {
+            let (p, t) = apply_camera_orbit(
+                mode,
+                eye,
+                base_target,
+                player_pos,
+                forward,
+                right,
+                up,
+                orbit,
+            );
+            assert_eq!(p, eye);
+            assert_eq!(t, base_target);
         }
     }
 }
