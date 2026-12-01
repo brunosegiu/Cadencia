@@ -1,3 +1,5 @@
+mod gear;
+
 use std::collections::HashMap;
 
 use egui::{
@@ -6,6 +8,7 @@ use egui::{
     Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
 
+use crate::customization::GearTab;
 use crate::hardware::simulator::SimulatedHardware;
 use crate::hardware::TelemetrySample;
 use crate::physics::RiderPhysicsState;
@@ -173,7 +176,16 @@ pub struct HudState {
     pub menu_open: bool,
     pub help_toast_s: f32,
     pub language: Language,
+    pub gear_tab: GearTab,
+    pub gear_preview_yaw: f32,
+    pub(super) gear_rand_state: u64,
     avatars: HashMap<&'static str, TextureHandle>,
+}
+
+impl HudState {
+    pub(super) fn invalidate_player_avatar(&mut self, name: &'static str) {
+        self.avatars.remove(name);
+    }
 }
 
 impl Default for HudState {
@@ -182,12 +194,15 @@ impl Default for HudState {
             menu_open: false,
             help_toast_s: 0.0,
             language: Language::detect_os(),
+            gear_tab: GearTab::default(),
+            gear_preview_yaw: 0.0,
+            gear_rand_state: 0x517C_C1B7_2722_0A95,
             avatars: HashMap::new(),
         }
     }
 }
 
-fn tr<'a>(lang: Language, en: &'a str, es: &'a str) -> &'a str {
+pub(super) fn tr<'a>(lang: Language, en: &'a str, es: &'a str) -> &'a str {
     match lang {
         Language::English => en,
         Language::Spanish => es,
@@ -235,6 +250,8 @@ fn camera_name_localized(cam: CameraMode, lang: Language) -> &'static str {
     match (cam, lang) {
         (CameraMode::MainMenu, Language::English) => "Main Menu",
         (CameraMode::MainMenu, Language::Spanish) => "Menú Principal",
+        (CameraMode::GearEditor, Language::English) => "Gear Preview",
+        (CameraMode::GearEditor, Language::Spanish) => "Vista de Equipo",
         (CameraMode::Chase, Language::English) => "Chase",
         (CameraMode::Chase, Language::Spanish) => "Persecución",
         (CameraMode::Close, Language::English) => "Close",
@@ -1245,7 +1262,7 @@ pub fn draw_hud(
     actions
 }
 
-fn draw_outlined_text(
+pub(super) fn draw_outlined_text(
     p: &egui::Painter,
     pos: Pos2,
     align: Align2,
@@ -1271,7 +1288,7 @@ fn draw_outlined_text(
     p.text(pos, align, text, font, fill);
 }
 
-fn draw_double_outlined_title(
+pub(super) fn draw_double_outlined_title(
     p: &egui::Painter,
     pos: Pos2,
     text: &str,
@@ -1296,7 +1313,7 @@ fn draw_double_outlined_title(
     p.text(pos, Align2::CENTER_CENTER, text, font, inner_fill);
 }
 
-fn draw_menu_card_frame(p: &egui::Painter, rect: Rect, hovered: bool, corner: u8) {
+pub(super) fn draw_menu_card_frame(p: &egui::Painter, rect: Rect, hovered: bool, corner: u8) {
     let shadow_rect = rect.translate(Vec2::new(0.0, 6.0)).expand(2.0);
     p.rect_filled(
         shadow_rect,
@@ -1466,7 +1483,7 @@ fn draw_jersey_gear_icon(p: &egui::Painter, center: Pos2, scale: f32) {
     p.circle_filled(center + Vec2::new(0.0, -5.0 * scale), 2.3 * scale, ink);
 }
 
-fn was_tapped(ui: &Ui, resp: &egui::Response) -> bool {
+pub(super) fn was_tapped(ui: &Ui, resp: &egui::Response) -> bool {
     if resp.clicked() {
         return true;
     }
@@ -1598,7 +1615,7 @@ fn draw_main_menu(ctx: &egui::Context, lang: Language) -> HudActions {
     actions
 }
 
-fn draw_back_pill(ui: &mut Ui, pos: Pos2, scale: f32, lang: Language) -> bool {
+pub(super) fn draw_back_pill(ui: &mut Ui, pos: Pos2, scale: f32, lang: Language) -> bool {
     let rect = Rect::from_min_size(pos, Vec2::new(138.0 * scale, 46.0 * scale));
     let resp = ui.interact(rect, ui.scope_id().with("menu_back_pill"), Sense::click());
     let p = ui.painter();
@@ -2146,30 +2163,6 @@ fn draw_settings_screen(
     actions
 }
 
-fn draw_avatar_editor_screen(ctx: &egui::Context, lang: Language) -> HudActions {
-    let mut actions = HudActions::default();
-    let screen = ctx.input(|i| i.content_rect());
-    let w = screen.width().max(640.0);
-    let h = screen.height().max(480.0);
-    let scale_x = (w / 1280.0).clamp(0.65, 1.6);
-    let scale_y = (h / 960.0).clamp(0.65, 1.6);
-    let scale = scale_x.min(scale_y);
-
-    // Left blank as requested ("Gear opens the avatar editor screen. For now leave the avatar editor screen blank.")
-    // with only a discrete Back button in the top-left corner so the player can return to the Main Menu.
-    egui::Area::new(egui::Id::unique("cadencia_avatar_editor_blank"))
-        .fade_in(false)
-        .fixed_pos(Pos2::ZERO)
-        .show(ctx, |ui| {
-            let _ = ui.allocate_rect(screen, Sense::hover());
-            if draw_back_pill(ui, Pos2::new(42.0 * scale_x, 36.0 * scale_y), scale, lang) {
-                actions.navigate_to = Some(AppScreen::MainMenu);
-            }
-        });
-
-    actions
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn draw_ui(
     ctx: &egui::Context,
@@ -2180,7 +2173,7 @@ pub fn draw_ui(
     spline: &RouteSpline,
     telemetry: &TelemetrySample,
     physics: &RiderPhysicsState,
-    player_profile: &RiderProfile,
+    player_profile: &mut RiderProfile,
     ai_riders: &[AiRider],
     sim: &mut SimulatedHardware,
     using_sim: bool,
@@ -2195,7 +2188,7 @@ pub fn draw_ui(
         AppScreen::Settings => {
             draw_settings_screen(ctx, hud_state, graphics, sim, using_sim, ble_status)
         }
-        AppScreen::AvatarEditor => draw_avatar_editor_screen(ctx, lang),
+        AppScreen::AvatarEditor => gear::draw_gear_screen(ctx, hud_state, player_profile),
         AppScreen::InGame => draw_hud(
             ctx,
             hud_state,
