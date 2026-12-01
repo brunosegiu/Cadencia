@@ -264,6 +264,8 @@ fn camera_name_localized(cam: CameraMode, lang: Language) -> &'static str {
         (CameraMode::FirstPerson, Language::Spanish) => "Primera Persona",
         (CameraMode::ChestPov, Language::English) => "Chest POV",
         (CameraMode::ChestPov, Language::Spanish) => "POV Pecho",
+        (CameraMode::FreeOrbit, Language::English) => "Free Orbit",
+        (CameraMode::FreeOrbit, Language::Spanish) => "Órbita Libre",
         (CameraMode::TurnaroundBack, Language::English) => "Back",
         (CameraMode::TurnaroundBack, Language::Spanish) => "Trasera",
         (CameraMode::TurnaroundBack34, Language::English) => "3/4 Back",

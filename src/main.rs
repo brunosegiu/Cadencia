@@ -91,6 +91,7 @@ fn main() {
                         "34_front" | "front34" => CameraMode::TurnaroundFront34,
                         "fp" | "first_person" => CameraMode::FirstPerson,
                         "chest" | "pov" | "chest_pov" => CameraMode::ChestPov,
+                        "free" | "free_orbit" | "orbit" => CameraMode::FreeOrbit,
                         _ => CameraMode::Chase,
                     };
                     i += 2;

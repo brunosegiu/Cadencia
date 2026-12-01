@@ -20,7 +20,9 @@ use crate::assets::AssetBank;
 use crate::hardware::simulator::SimulatedHardware;
 use crate::hardware::{HardwareProvider, TelemetrySample, TrainerMode};
 use crate::physics::{compute_draft_factor, step_physics, PhysicsParams, RiderPhysicsState};
-use crate::renderer::{CameraMode, CameraOrbit, GraphicsSettings, LigneClaireRenderer};
+use crate::renderer::{
+    initial_free_orbit_from_mode, CameraMode, CameraOrbit, GraphicsSettings, LigneClaireRenderer,
+};
 use crate::ui::{draw_ui, AppScreen, HudState};
 use crate::world::riders::{
     default_player_profile, spawn_ai_peloton, spawn_biome_animals, step_ai_peloton, step_animals,
@@ -272,15 +274,28 @@ impl OrbitInputState {
         screen: AppScreen,
         menu_open: bool,
         pointer_blocked: bool,
-    ) {
+        camera_mode: &mut CameraMode,
+        camera_orbit: &mut CameraOrbit,
+    ) -> bool {
         match state {
             ElementState::Pressed => {
                 if screen == AppScreen::InGame && !menu_open && !pointer_blocked {
-                    self.middle_dragging = true;
+                    if camera_mode.is_third_person_preset() {
+                        let prev_mode = *camera_mode;
+                        *camera_mode = CameraMode::FreeOrbit;
+                        *camera_orbit = initial_free_orbit_from_mode(prev_mode);
+                        self.middle_dragging = true;
+                        return true;
+                    }
+                    if *camera_mode == CameraMode::FreeOrbit || camera_mode.is_first_person() {
+                        self.middle_dragging = true;
+                    }
                 }
+                false
             }
             ElementState::Released => {
                 self.middle_dragging = false;
+                false
             }
         }
     }
@@ -291,6 +306,7 @@ impl OrbitInputState {
         screen: AppScreen,
         menu_open: bool,
         scale_factor: f64,
+        camera_mode: CameraMode,
         camera_orbit: &mut CameraOrbit,
     ) -> bool {
         let prev = self.last_cursor_pos.replace(pos);
@@ -298,6 +314,9 @@ impl OrbitInputState {
             if menu_open || screen != AppScreen::InGame {
                 self.middle_dragging = false;
             }
+            return false;
+        }
+        if !(camera_mode == CameraMode::FreeOrbit || camera_mode.is_first_person()) {
             return false;
         }
         let Some(prev_pos) = prev else {
@@ -323,6 +342,7 @@ impl OrbitInputState {
         menu_open: bool,
         pointer_blocked: bool,
         scale_factor: f64,
+        camera_mode: &mut CameraMode,
         camera_orbit: &mut CameraOrbit,
     ) -> bool {
         if screen != AppScreen::InGame || menu_open {
@@ -349,15 +369,24 @@ impl OrbitInputState {
                 let dx_phys = pos.0 - last_pos.0;
                 let dy_phys = pos.1 - last_pos.1;
                 *last_pos = pos;
+                let mut transitioned = false;
                 if !*swipe_started {
                     let total_dx = (pos.0 - start_pos.0) / scale;
                     let total_dy = (pos.1 - start_pos.1) / scale;
                     if (total_dx * total_dx + total_dy * total_dy).sqrt() >= TOUCH_SWIPE_DEADZONE_PX
                     {
                         *swipe_started = true;
+                        if camera_mode.is_third_person_preset() {
+                            let prev_mode = *camera_mode;
+                            *camera_mode = CameraMode::FreeOrbit;
+                            *camera_orbit = initial_free_orbit_from_mode(prev_mode);
+                            transitioned = true;
+                        }
                     }
                 }
-                if *swipe_started {
+                if *swipe_started
+                    && (*camera_mode == CameraMode::FreeOrbit || camera_mode.is_first_person())
+                {
                     let dx = (dx_phys / scale) as f32;
                     let dy = (dy_phys / scale) as f32;
                     if dx.abs() >= 1e-6 || dy.abs() >= 1e-6 {
@@ -365,7 +394,7 @@ impl OrbitInputState {
                         return true;
                     }
                 }
-                false
+                transitioned
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 if let Some((active_id, _, _, _)) = self.active_touch {
@@ -386,6 +415,7 @@ impl OrbitInputState {
         menu_open: bool,
         pointer_blocked: bool,
         scale_factor: f64,
+        camera_mode: &mut CameraMode,
         camera_orbit: &mut CameraOrbit,
     ) -> bool {
         match event {
@@ -393,15 +423,20 @@ impl OrbitInputState {
                 state,
                 button: MouseButton::Middle,
                 ..
-            } => {
-                self.on_middle_button(*state, screen, menu_open, pointer_blocked);
-                false
-            }
+            } => self.on_middle_button(
+                *state,
+                screen,
+                menu_open,
+                pointer_blocked,
+                camera_mode,
+                camera_orbit,
+            ),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(
                 (position.x, position.y),
                 screen,
                 menu_open,
                 scale_factor,
+                *camera_mode,
                 camera_orbit,
             ),
             WindowEvent::Touch(t) => self.on_touch(
@@ -412,6 +447,7 @@ impl OrbitInputState {
                 menu_open,
                 pointer_blocked,
                 scale_factor,
+                camera_mode,
                 camera_orbit,
             ),
             WindowEvent::Focused(false) => {
@@ -584,6 +620,7 @@ impl WindowGpuState {
             self.sim.hud_state.menu_open,
             pointer_blocked,
             scale_factor,
+            &mut self.sim.camera_mode,
             &mut self.sim.camera_orbit,
         )
     }
@@ -1576,8 +1613,9 @@ mod orbit_input_tests {
     use super::*;
 
     #[test]
-    fn touch_swipe_respects_deadzone_single_finger_and_clears_cleanly() {
+    fn touch_swipe_respects_deadzone_transitions_third_person_and_preserves_first_person() {
         let mut input = OrbitInputState::default();
+        let mut mode = CameraMode::Side;
         let mut orbit = CameraOrbit::default();
         let scale = 2.0_f64; // HiDPI 2x
 
@@ -1590,11 +1628,13 @@ mod orbit_input_tests {
             false,
             false,
             scale,
+            &mut mode,
             &mut orbit,
         ));
         assert!(input.active_touch.is_some());
+        assert_eq!(mode, CameraMode::Side);
 
-        // Move 8 physical px = 4 logical px (< 6px deadzone): must NOT orbit yet
+        // Move 8 physical px = 4 logical px (< 6px deadzone): must NOT switch modes or orbit
         assert!(!input.on_touch(
             1,
             TouchPhase::Moved,
@@ -1603,8 +1643,10 @@ mod orbit_input_tests {
             false,
             false,
             scale,
+            &mut mode,
             &mut orbit,
         ));
+        assert_eq!(mode, CameraMode::Side, "tap below deadzone must not switch modes");
         assert!(orbit.is_zero(), "movement inside 6px deadzone must not move camera");
 
         // Second finger touching down and moving must be completely ignored
@@ -1616,6 +1658,7 @@ mod orbit_input_tests {
             false,
             false,
             scale,
+            &mut mode,
             &mut orbit,
         ));
         assert!(!input.on_touch(
@@ -1626,8 +1669,10 @@ mod orbit_input_tests {
             false,
             false,
             scale,
+            &mut mode,
             &mut orbit,
         ));
+        assert_eq!(mode, CameraMode::Side, "second finger must not switch modes");
         assert!(orbit.is_zero(), "second finger must be ignored");
         // Second finger ending must NOT release first finger
         assert!(!input.on_touch(
@@ -1638,11 +1683,13 @@ mod orbit_input_tests {
             false,
             false,
             scale,
+            &mut mode,
             &mut orbit,
         ));
         assert_eq!(input.active_touch.map(|t| t.0), Some(1));
 
-        // First finger moves another 20 physical px = +10 logical px (total 14 logical px >= 6px)
+        // First finger moves another 20 physical px = +10 logical px (total 14 logical px >= 6px):
+        // transitions Side -> FreeOrbit seeded with initial_free_orbit_from_mode(Side), then applies drag!
         assert!(input.on_touch(
             1,
             TouchPhase::Moved,
@@ -1651,13 +1698,16 @@ mod orbit_input_tests {
             false,
             false,
             scale,
+            &mut mode,
             &mut orbit,
         ));
-        assert!(!orbit.is_zero());
-        assert!(orbit.yaw_rad < 0.0, "swiping right updates yaw smoothly");
-        assert!(orbit.pitch_rad > 0.0, "swiping down raises camera pitch");
+        assert_eq!(mode, CameraMode::FreeOrbit);
+        let mut expected_side_orbit = initial_free_orbit_from_mode(CameraMode::Side);
+        expected_side_orbit.apply_drag(10.0, 10.0);
+        assert!((orbit.yaw_rad - expected_side_orbit.yaw_rad).abs() < 1e-5);
+        assert!((orbit.pitch_rad - expected_side_orbit.pitch_rad).abs() < 1e-5);
 
-        // Ended clears active touch cleanly
+        // Ended clears active touch cleanly while staying in FreeOrbit at the rotated angle
         input.on_touch(
             1,
             TouchPhase::Ended,
@@ -1666,9 +1716,92 @@ mod orbit_input_tests {
             false,
             false,
             scale,
+            &mut mode,
             &mut orbit,
         );
         assert!(input.active_touch.is_none());
+        assert_eq!(mode, CameraMode::FreeOrbit);
+        assert!((orbit.yaw_rad - expected_side_orbit.yaw_rad).abs() < 1e-5);
+
+        // Tap (start -> move < 6px -> end) in Chase stays in Chase
+        let mut tap_mode = CameraMode::Chase;
+        let mut tap_orbit = CameraOrbit::default();
+        assert!(!input.on_touch(
+            10,
+            TouchPhase::Started,
+            (100.0, 100.0),
+            AppScreen::InGame,
+            false,
+            false,
+            1.0,
+            &mut tap_mode,
+            &mut tap_orbit,
+        ));
+        assert!(!input.on_touch(
+            10,
+            TouchPhase::Moved,
+            (103.0, 102.0),
+            AppScreen::InGame,
+            false,
+            false,
+            1.0,
+            &mut tap_mode,
+            &mut tap_orbit,
+        ));
+        assert!(!input.on_touch(
+            10,
+            TouchPhase::Ended,
+            (103.0, 102.0),
+            AppScreen::InGame,
+            false,
+            false,
+            1.0,
+            &mut tap_mode,
+            &mut tap_orbit,
+        ));
+        assert_eq!(tap_mode, CameraMode::Chase);
+        assert!(tap_orbit.is_zero());
+
+        // Touch swipe in FirstPerson and ChestPov stays in first-person and rotates look direction
+        for fp_mode in [CameraMode::FirstPerson, CameraMode::ChestPov] {
+            let mut m = fp_mode;
+            let mut o = CameraOrbit::default();
+            assert!(!input.on_touch(
+                20,
+                TouchPhase::Started,
+                (100.0, 100.0),
+                AppScreen::InGame,
+                false,
+                false,
+                1.0,
+                &mut m,
+                &mut o,
+            ));
+            assert!(input.on_touch(
+                20,
+                TouchPhase::Moved,
+                (140.0, 115.0),
+                AppScreen::InGame,
+                false,
+                false,
+                1.0,
+                &mut m,
+                &mut o,
+            ));
+            assert_eq!(m, fp_mode, "touch swipe in {fp_mode:?} must stay in {fp_mode:?}");
+            assert!(!o.is_zero(), "touch swipe in {fp_mode:?} must rotate look");
+            input.on_touch(
+                20,
+                TouchPhase::Ended,
+                (140.0, 115.0),
+                AppScreen::InGame,
+                false,
+                false,
+                1.0,
+                &mut m,
+                &mut o,
+            );
+        }
 
         // Cancelled also clears cleanly
         input.on_touch(
@@ -1679,6 +1812,7 @@ mod orbit_input_tests {
             false,
             false,
             1.0,
+            &mut mode,
             &mut orbit,
         );
         assert!(input.active_touch.is_some());
@@ -1690,6 +1824,7 @@ mod orbit_input_tests {
             false,
             false,
             1.0,
+            &mut mode,
             &mut orbit,
         );
         assert!(input.active_touch.is_none());
@@ -1703,6 +1838,7 @@ mod orbit_input_tests {
             false,
             false,
             1.0,
+            &mut mode,
             &mut orbit,
         );
         input.middle_dragging = true;
@@ -1712,8 +1848,9 @@ mod orbit_input_tests {
     }
 
     #[test]
-    fn middle_mouse_drag_orbits_and_resets_on_camera_and_screen_transitions() {
+    fn middle_mouse_transitions_third_person_preserves_first_person_and_resets_cleanly() {
         let mut input = OrbitInputState::default();
+        let mut mode = CameraMode::Chase;
         let mut orbit = CameraOrbit::default();
 
         // Prime cursor position
@@ -1722,16 +1859,34 @@ mod orbit_input_tests {
             AppScreen::InGame,
             false,
             1.0,
+            mode,
             &mut orbit,
         ));
 
-        // Blocked by egui UI: middle press must NOT start dragging
-        input.on_middle_button(ElementState::Pressed, AppScreen::InGame, false, true);
+        // Blocked by egui UI: middle press must NOT switch mode or start dragging
+        assert!(!input.on_middle_button(
+            ElementState::Pressed,
+            AppScreen::InGame,
+            false,
+            true,
+            &mut mode,
+            &mut orbit,
+        ));
         assert!(!input.middle_dragging);
+        assert_eq!(mode, CameraMode::Chase);
 
-        // Unblocked in-game middle press starts drag
-        input.on_middle_button(ElementState::Pressed, AppScreen::InGame, false, false);
+        // Unblocked in-game middle press in Chase transitions immediately to FreeOrbit & returns true
+        assert!(input.on_middle_button(
+            ElementState::Pressed,
+            AppScreen::InGame,
+            false,
+            false,
+            &mut mode,
+            &mut orbit,
+        ));
         assert!(input.middle_dragging);
+        assert_eq!(mode, CameraMode::FreeOrbit);
+        assert_eq!(orbit, initial_free_orbit_from_mode(CameraMode::Chase));
 
         // Dragging updates orbit
         assert!(input.on_cursor_moved(
@@ -1739,6 +1894,7 @@ mod orbit_input_tests {
             AppScreen::InGame,
             false,
             1.0,
+            mode,
             &mut orbit,
         ));
         assert!(!orbit.is_zero());
@@ -1749,39 +1905,140 @@ mod orbit_input_tests {
             (orbit.pitch_rad - (40.0 * crate::renderer::CAMERA_ORBIT_PITCH_SENSITIVITY)).abs() < 1e-5
         );
 
-        // Releasing stops drag
-        input.on_middle_button(ElementState::Released, AppScreen::InGame, false, false);
+        // Releasing stops drag while staying in FreeOrbit at the rotated angle
+        assert!(!input.on_middle_button(
+            ElementState::Released,
+            AppScreen::InGame,
+            false,
+            false,
+            &mut mode,
+            &mut orbit,
+        ));
         assert!(!input.middle_dragging);
+        assert_eq!(mode, CameraMode::FreeOrbit);
         let prev_orbit = orbit;
         assert!(!input.on_cursor_moved(
             (500.0, 380.0),
             AppScreen::InGame,
             false,
             1.0,
+            mode,
             &mut orbit,
         ));
         assert_eq!(orbit, prev_orbit);
 
+        // Pressing middle mouse again while ALREADY in FreeOrbit keeps existing orbit angle
+        assert!(!input.on_middle_button(
+            ElementState::Pressed,
+            AppScreen::InGame,
+            false,
+            false,
+            &mut mode,
+            &mut orbit,
+        ));
+        assert!(input.middle_dragging);
+        assert_eq!(mode, CameraMode::FreeOrbit);
+        assert_eq!(orbit, prev_orbit);
+        input.on_middle_button(
+            ElementState::Released,
+            AppScreen::InGame,
+            false,
+            false,
+            &mut mode,
+            &mut orbit,
+        );
+
+        // Pressing middle mouse in Side and TurnaroundFront34 transitions to FreeOrbit seeded cleanly
+        for preset in [CameraMode::Side, CameraMode::TurnaroundFront34] {
+            let mut m = preset;
+            let mut o = CameraOrbit::default();
+            assert!(input.on_middle_button(
+                ElementState::Pressed,
+                AppScreen::InGame,
+                false,
+                false,
+                &mut m,
+                &mut o,
+            ));
+            assert_eq!(m, CameraMode::FreeOrbit);
+            assert_eq!(o, initial_free_orbit_from_mode(preset));
+            assert!(input.middle_dragging);
+            input.on_middle_button(
+                ElementState::Released,
+                AppScreen::InGame,
+                false,
+                false,
+                &mut m,
+                &mut o,
+            );
+        }
+
+        // Pressing middle mouse in FirstPerson and ChestPov stays in first-person and rotates look
+        for fp_mode in [CameraMode::FirstPerson, CameraMode::ChestPov] {
+            let mut m = fp_mode;
+            let mut o = CameraOrbit::default();
+            input.last_cursor_pos = Some((300.0, 300.0));
+            assert!(!input.on_middle_button(
+                ElementState::Pressed,
+                AppScreen::InGame,
+                false,
+                false,
+                &mut m,
+                &mut o,
+            ));
+            assert_eq!(m, fp_mode, "middle press in {fp_mode:?} must stay in {fp_mode:?}");
+            assert!(input.middle_dragging);
+            assert!(input.on_cursor_moved(
+                (360.0, 320.0),
+                AppScreen::InGame,
+                false,
+                1.0,
+                m,
+                &mut o,
+            ));
+            assert_eq!(m, fp_mode);
+            assert!(!o.is_zero(), "middle drag in {fp_mode:?} must rotate look");
+            input.on_middle_button(
+                ElementState::Released,
+                AppScreen::InGame,
+                false,
+                false,
+                &mut m,
+                &mut o,
+            );
+        }
+
         // AvatarEditor middle drag is owned exclusively by gear.rs turntable (no double-rotation)
-        input.on_middle_button(ElementState::Pressed, AppScreen::AvatarEditor, false, false);
+        let mut gear_mode = CameraMode::GearEditor;
+        let mut gear_orbit = prev_orbit;
+        assert!(!input.on_middle_button(
+            ElementState::Pressed,
+            AppScreen::AvatarEditor,
+            false,
+            false,
+            &mut gear_mode,
+            &mut gear_orbit,
+        ));
         assert!(!input.middle_dragging);
+        assert_eq!(gear_mode, CameraMode::GearEditor);
         assert!(!input.on_cursor_moved(
             (550.0, 380.0),
             AppScreen::AvatarEditor,
             false,
             1.0,
-            &mut orbit,
+            gear_mode,
+            &mut gear_orbit,
         ));
-        assert_eq!(orbit, prev_orbit);
+        assert_eq!(gear_orbit, prev_orbit);
 
         // Verify CadenciaSim resets camera_orbit on camera cycle, switch_biome, launch_world, navigate_to
-        let mut sim = CadenciaSim::new(BiomeId::MountainClimb, CameraMode::Chase);
+        let mut sim = CadenciaSim::new(BiomeId::MountainClimb, CameraMode::FreeOrbit);
         sim.camera_orbit.apply_drag(120.0, 30.0);
         assert!(!sim.camera_orbit.is_zero());
         let next_cam = sim.camera_mode.next();
         sim.cycle_camera_mode(next_cam);
         assert!(sim.camera_orbit.is_zero());
-        assert_eq!(sim.camera_mode, CameraMode::Close);
+        assert_eq!(sim.camera_mode, CameraMode::Chase);
 
         sim.camera_orbit.apply_drag(80.0, -20.0);
         sim.switch_biome(BiomeId::CoastalPromenade, None);
