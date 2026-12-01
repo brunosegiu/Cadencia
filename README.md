@@ -4,6 +4,8 @@
 
 Cadencia is a cross-platform indoor cycling training app that turns your smart trainer into a ticket through three stylized worlds. Every frame is rendered live in Rust + WebGPU, in a hand-drawn comic-book style.
 
+**[Play Cadencia in your browser → https://brunosegiu.github.io/Cadencia/](https://brunosegiu.github.io/Cadencia/)** *(requires a WebGPU-capable browser such as Chrome, Edge, Safari 26+, or Firefox 141+)*
+
 ![Cadencia gameplay](cadencia-showcase.gif)
 
 ## The Worlds
@@ -36,8 +38,8 @@ Each world is a closed Catmull-Rom route with real elevation — climb the pass,
 
 | Platform | Status |
 | :--- | :--- |
-| Windows / Linux (desktop) | `cargo run` |
-| Web (WASM + WebGPU/WebGL) | `trunk serve` |
+| Windows / Linux (desktop) | `cargo run --offline` |
+| Web (WASM + WebGPU) | [Live on GitHub Pages](https://brunosegiu.github.io/Cadencia/) / `trunk serve` |
 | Android (arm64, NativeActivity) | `build_android_apk.ps1` |
 
 ## Getting Started

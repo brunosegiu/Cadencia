@@ -447,13 +447,40 @@ impl WindowGpuState {
         egui_ctx.set_zoom_factor((target_ppp / native_ppp).clamp(0.25, 2.0));
     }
 
-    async fn init(window: Arc<Window>, initial_level: Option<BiomeId>) -> Self {
+    async fn init(window: Arc<Window>, initial_level: Option<BiomeId>) -> Result<Self, String> {
         let size = window.inner_size();
-        let width = size.width.max(1);
-        let height = size.height.max(1);
+        #[allow(unused_mut)]
+        let (mut width, mut height) = (size.width, size.height);
+        #[cfg(target_arch = "wasm32")]
+        if width == 0 || height == 0 {
+            if let Some((w, h)) = web_viewport_physical_size() {
+                width = w;
+                height = h;
+            }
+        }
+        let width = width.max(1);
+        let height = height.max(1);
 
+        #[cfg(target_arch = "wasm32")]
+        if !web_has_webgpu() {
+            return Err(
+                "WebGPU is not available in this browser. Open Cadencia in a WebGPU-capable browser (Chrome, Edge, Safari 26+, or Firefox 141+) with hardware acceleration enabled."
+                    .to_owned(),
+            );
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        let instance = {
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            desc.backends = wgpu::Backends::BROWSER_WEBGPU;
+            wgpu::Instance::new(desc)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(window.clone()).expect("surface");
+
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|e| format!("Failed to create GPU surface: {e}"))?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -462,7 +489,11 @@ impl WindowGpuState {
                 ..Default::default()
             })
             .await
-            .expect("GPU adapter");
+            .map_err(|e| {
+                format!(
+                    "No compatible WebGPU graphics adapter found ({e}). Ensure WebGPU and hardware acceleration are enabled."
+                )
+            })?;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("cadencia_device"),
@@ -471,11 +502,26 @@ impl WindowGpuState {
                 ..Default::default()
             })
             .await
-            .expect("GPU device");
+            .map_err(|e| format!("Failed to initialize GPU device: {e}"))?;
+
+        let max_dim = device.limits().max_texture_dimension_2d.max(1);
+        let size_after = window.inner_size();
+        let width = if size_after.width > 0 {
+            size_after.width
+        } else {
+            width
+        }
+        .clamp(1, max_dim);
+        let height = if size_after.height > 0 {
+            size_after.height
+        } else {
+            height
+        }
+        .clamp(1, max_dim);
 
         let mut config = surface
             .get_default_config(&adapter, width, height)
-            .expect("surface config");
+            .ok_or_else(|| "Surface format is not supported by the selected GPU adapter.".to_owned())?;
         // VSync on by default: AutoVsync picks FifoRelaxed when available, falling back to Fifo
         // (which every backend is required to support).
         config.present_mode = wgpu::PresentMode::AutoVsync;
@@ -501,7 +547,7 @@ impl WindowGpuState {
             None,
         );
 
-        Self {
+        Ok(Self {
             window,
             surface,
             device,
@@ -514,7 +560,7 @@ impl WindowGpuState {
             orbit_input: OrbitInputState::default(),
             last_frame: Instant::now(),
             save_screenshot_flag: false,
-        }
+        })
     }
 
     fn handle_orbit_window_event(&mut self, event: &WindowEvent, egui_consumed: bool) -> bool {
@@ -544,11 +590,60 @@ impl WindowGpuState {
 
     fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
+            let max_dim = self.device.limits().max_texture_dimension_2d.max(1);
+            let width = width.min(max_dim);
+            let height = height.min(max_dim);
+            if self.config.width == width && self.config.height == height {
+                Self::update_ui_zoom(&self.egui_ctx, &self.window, width, height);
+                return;
+            }
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.renderer.resize(&self.device, width, height);
             Self::update_ui_zoom(&self.egui_ctx, &self.window, width, height);
+        }
+    }
+
+    fn handle_key_pressed(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Escape | KeyCode::BrowserBack => match self.sim.screen {
+                AppScreen::WorldSelect
+                | AppScreen::Settings
+                | AppScreen::AvatarEditor => {
+                    self.sim.navigate_to(
+                        AppScreen::MainMenu,
+                        Some((&self.device, &mut self.renderer)),
+                    );
+                }
+                AppScreen::InGame => {
+                    self.sim.hud_state.menu_open = !self.sim.hud_state.menu_open;
+                }
+                AppScreen::MainMenu => {}
+            },
+            KeyCode::KeyC if self.sim.screen == AppScreen::InGame => {
+                let next = self.sim.camera_mode.next();
+                self.sim.cycle_camera_mode(next);
+            }
+            KeyCode::KeyM if self.sim.screen == AppScreen::InGame => {
+                self.sim.hud_state.menu_open = !self.sim.hud_state.menu_open;
+            }
+            KeyCode::ArrowUp if self.sim.screen == AppScreen::InGame => {
+                self.sim.sim_hw.target_power_w =
+                    (self.sim.sim_hw.target_power_w + 15.0).min(600.0);
+            }
+            KeyCode::ArrowDown if self.sim.screen == AppScreen::InGame => {
+                self.sim.sim_hw.target_power_w = (self.sim.sim_hw.target_power_w - 15.0).max(40.0);
+            }
+            KeyCode::ArrowRight if self.sim.screen == AppScreen::InGame => {
+                self.sim.sim_hw.shift_gear(1);
+            }
+            KeyCode::ArrowLeft if self.sim.screen == AppScreen::InGame => {
+                self.sim.sim_hw.shift_gear(-1);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            KeyCode::F12 => self.save_screenshot_flag = true,
+            _ => {}
         }
     }
 
@@ -853,10 +948,10 @@ impl ApplicationHandler for CadenciaApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let window_ref = window.clone();
-            self.state = Some(pollster::block_on(WindowGpuState::init(
-                window,
-                self.initial_level,
-            )));
+            self.state = Some(
+                pollster::block_on(WindowGpuState::init(window, self.initial_level))
+                    .expect("GPU init"),
+            );
             #[cfg(not(target_os = "android"))]
             {
                 window_ref.set_visible(true);
@@ -913,43 +1008,7 @@ impl ApplicationHandler for CadenciaApp {
             WindowEvent::Resized(sz) => st.resize(sz.width, sz.height),
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
                 if let PhysicalKey::Code(code) = kev.physical_key {
-                    match code {
-                        KeyCode::Escape | KeyCode::BrowserBack => match st.sim.screen {
-                            AppScreen::WorldSelect
-                            | AppScreen::Settings
-                            | AppScreen::AvatarEditor => {
-                                st.sim.navigate_to(
-                                    AppScreen::MainMenu,
-                                    Some((&st.device, &mut st.renderer)),
-                                );
-                            }
-                            AppScreen::InGame => {
-                                st.sim.hud_state.menu_open = !st.sim.hud_state.menu_open;
-                            }
-                            AppScreen::MainMenu => {}
-                        },
-                        KeyCode::KeyC if st.sim.screen == AppScreen::InGame => {
-                            let next = st.sim.camera_mode.next();
-                            st.sim.cycle_camera_mode(next);
-                        }
-                        KeyCode::KeyM if st.sim.screen == AppScreen::InGame => {
-                            st.sim.hud_state.menu_open = !st.sim.hud_state.menu_open;
-                        }
-                        KeyCode::ArrowUp if st.sim.screen == AppScreen::InGame => {
-                            st.sim.sim_hw.target_power_w = (st.sim.sim_hw.target_power_w + 15.0).min(600.0);
-                        }
-                        KeyCode::ArrowDown if st.sim.screen == AppScreen::InGame => {
-                            st.sim.sim_hw.target_power_w = (st.sim.sim_hw.target_power_w - 15.0).max(40.0);
-                        }
-                        KeyCode::ArrowRight if st.sim.screen == AppScreen::InGame => {
-                            st.sim.sim_hw.shift_gear(1);
-                        }
-                        KeyCode::ArrowLeft if st.sim.screen == AppScreen::InGame => {
-                            st.sim.sim_hw.shift_gear(-1);
-                        }
-                        KeyCode::F12 => st.save_screenshot_flag = true,
-                        _ => {}
-                    }
+                    st.handle_key_pressed(code);
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -978,48 +1037,182 @@ pub fn run_windowed(initial_level: Option<BiomeId>) {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn web_has_webgpu() -> bool {
+    let Some(win) = web_sys::window() else {
+        return false;
+    };
+    let nav = win.navigator();
+    js_sys::Reflect::get(&nav, &wasm_bindgen::JsValue::from_str("gpu"))
+        .map(|val| !val.is_undefined() && !val.is_null())
+        .unwrap_or(false)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_viewport_physical_size() -> Option<(u32, u32)> {
+    let win = web_sys::window()?;
+    let css_w = win.inner_width().ok()?.as_f64()?;
+    let css_h = win.inner_height().ok()?.as_f64()?;
+    if css_w <= 0.0 || css_h <= 0.0 {
+        return None;
+    }
+    let dpr = win.device_pixel_ratio().clamp(1.0, 4.0);
+    let phys_w = (css_w * dpr).round().max(1.0) as u32;
+    let phys_h = (css_h * dpr).round().max(1.0) as u32;
+    Some((phys_w, phys_h))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn notify_web_ready() {
+    use wasm_bindgen::JsCast;
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    if let Ok(val) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__cadenciaReady")) {
+        if let Ok(func) = val.dyn_into::<js_sys::Function>() {
+            let _ = func.call0(&wasm_bindgen::JsValue::NULL);
+            return;
+        }
+    }
+    if let Some(el) = win
+        .document()
+        .and_then(|d| d.get_element_by_id("cadencia-loading"))
+    {
+        let _ = el.set_attribute("data-state", "ready");
+        let _ = el.set_attribute("hidden", "");
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn notify_web_error(message: &str) {
+    use wasm_bindgen::JsCast;
+    web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(message));
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    if let Ok(val) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("__cadenciaError")) {
+        if let Ok(func) = val.dyn_into::<js_sys::Function>() {
+            let _ = func.call1(
+                &wasm_bindgen::JsValue::NULL,
+                &wasm_bindgen::JsValue::from_str(message),
+            );
+            return;
+        }
+    }
+    if let Some(doc) = win.document() {
+        if let Some(status) = doc.get_element_by_id("cadencia-status") {
+            status.set_text_content(Some(message));
+        }
+        if let Some(overlay) = doc.get_element_by_id("cadencia-loading") {
+            let _ = overlay.set_attribute("data-state", "error");
+            let _ = overlay.remove_attribute("hidden");
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn run_web() {
     console_error_panic_hook::set_once();
     use wasm_bindgen::JsCast;
-    use winit::platform::web::WindowAttributesExtWebSys;
+    use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys};
 
-    let event_loop = EventLoop::new().expect("wasm event loop");
-    #[allow(deprecated)]
-    let window = {
-        let mut attrs = Window::default_attributes().with_title("Cadencia");
-        if let Some(c) = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.get_element_by_id("cadencia-canvas"))
-            .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
-        {
-            attrs = attrs.with_canvas(Some(c));
+    let event_loop = match EventLoop::new() {
+        Ok(el) => el,
+        Err(err) => {
+            notify_web_error(&format!("Failed to start browser event loop: {err}"));
+            return;
         }
-        Arc::new(event_loop.create_window(attrs).expect("wasm canvas window"))
     };
-
-    let state_cell: std::rc::Rc<std::cell::RefCell<Option<WindowGpuState>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let cell_clone = state_cell.clone();
-    let win_clone = window.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let st = WindowGpuState::init(win_clone, None).await;
-        *cell_clone.borrow_mut() = Some(st);
-    });
 
     struct WasmApp {
         cell: std::rc::Rc<std::cell::RefCell<Option<WindowGpuState>>>,
-        window: Arc<Window>,
+        window: Option<Arc<Window>>,
+        init_started: bool,
+        ready_notified: bool,
     }
+
     impl ApplicationHandler for WasmApp {
-        fn resumed(&mut self, _el: &ActiveEventLoop) {}
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            if self.init_started {
+                return;
+            }
+            self.init_started = true;
+
+            let mut attrs = Window::default_attributes().with_title("Cadencia");
+            if let Some(canvas) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id("cadencia-canvas"))
+                .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            {
+                if let Some((w, h)) = web_viewport_physical_size() {
+                    canvas.set_width(w);
+                    canvas.set_height(h);
+                }
+                attrs = attrs.with_canvas(Some(canvas));
+            }
+
+            let window = match event_loop.create_window(attrs) {
+                Ok(w) => Arc::new(w),
+                Err(err) => {
+                    notify_web_error(&format!("Failed to attach to canvas element: {err}"));
+                    return;
+                }
+            };
+            self.window = Some(window.clone());
+
+            let cell_clone = self.cell.clone();
+            let win_clone = window.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                match WindowGpuState::init(win_clone.clone(), None).await {
+                    Ok(mut st) => {
+                        let cur = win_clone.inner_size();
+                        if cur.width > 0 && cur.height > 0 {
+                            st.resize(cur.width, cur.height);
+                        }
+                        *cell_clone.borrow_mut() = Some(st);
+                        win_clone.request_redraw();
+                    }
+                    Err(err) => {
+                        notify_web_error(&err);
+                    }
+                }
+            });
+        }
+
         fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
             let mut guard = self.cell.borrow_mut();
             let Some(st) = guard.as_mut() else {
                 return;
             };
+            match &ev {
+                WindowEvent::Resized(sz) => st.resize(sz.width, sz.height),
+                WindowEvent::ScaleFactorChanged { .. } => {
+                    let cur = st.window.inner_size();
+                    st.resize(cur.width, cur.height);
+                }
+                _ => {}
+            }
+            let touch_phase = match &ev {
+                WindowEvent::Touch(t) => Some(t.phase),
+                _ => None,
+            };
             let resp = st.egui_winit.on_window_event(&st.window, &ev);
             if st.handle_orbit_window_event(&ev, resp.consumed) {
+                st.window.request_redraw();
+            }
+            if matches!(
+                touch_phase,
+                Some(winit::event::TouchPhase::Started | winit::event::TouchPhase::Ended)
+            ) {
+                st.render_and_present();
+                if !self.ready_notified {
+                    self.ready_notified = true;
+                    notify_web_ready();
+                }
+                st.window.request_redraw();
+                return;
+            }
+            if resp.repaint {
                 st.window.request_redraw();
             }
             if resp.consumed {
@@ -1027,23 +1220,45 @@ pub fn run_web() {
             }
             match ev {
                 WindowEvent::CloseRequested => el.exit(),
-                WindowEvent::Resized(sz) => st.resize(sz.width, sz.height),
+                WindowEvent::KeyboardInput { event: kev, .. }
+                    if kev.state == ElementState::Pressed =>
+                {
+                    if let PhysicalKey::Code(code) = kev.physical_key {
+                        st.handle_key_pressed(code);
+                    }
+                }
                 WindowEvent::RedrawRequested => {
+                    let cur = st.window.inner_size();
+                    if cur.width > 0 && cur.height > 0 {
+                        st.resize(cur.width, cur.height);
+                    }
                     st.render_and_present();
+                    if !self.ready_notified {
+                        self.ready_notified = true;
+                        notify_web_ready();
+                    }
                     st.window.request_redraw();
                 }
                 _ => {}
             }
         }
+
         fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
-            self.window.request_redraw();
+            if self.cell.borrow().is_some() {
+                if let Some(win) = &self.window {
+                    win.request_redraw();
+                }
+            }
         }
     }
-    let mut app = WasmApp {
-        cell: state_cell,
-        window,
+
+    let app = WasmApp {
+        cell: std::rc::Rc::new(std::cell::RefCell::new(None)),
+        window: None,
+        init_started: false,
+        ready_notified: false,
     };
-    let _ = event_loop.run_app(&mut app);
+    event_loop.spawn_app(app);
 }
 
 #[cfg(target_os = "android")]

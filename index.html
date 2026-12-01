@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#23282e" />
+  <meta name="description" content="Cadencia — Cross-platform Ligne Claire indoor cycling training app rendered in real time with Rust & WebGPU." />
   <title>Cadencia</title>
   <link data-trunk rel="copy-file" href="assets/icons/favicon.svg" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -16,25 +17,274 @@
   <link data-trunk rel="copy-file" href="assets/icons/icon_512.png" />
   <link data-trunk rel="copy-file" href="assets/icons/site.webmanifest" />
   <link rel="manifest" href="site.webmanifest" />
-  <link data-trunk rel="rust" data-target-name="cadencia_lib" data-wasm-opt="z" />
+  <link data-trunk rel="rust" data-target-name="cadencia_lib" data-no-default-features="true" data-wasm-opt="z" />
   <style>
+    :root {
+      --bg-charcoal: #23282e;
+      --bg-charcoal-deep: #1a1e23;
+      --parchment: #f5eedc;
+      --parchment-tint: #eadfc6;
+      --ink: #1b1f24;
+      --ink-muted: #4b525c;
+      --accent: #d95d39;
+      --accent-gold: #e0a63b;
+    }
+
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #23282e;
+      overscroll-behavior: none;
+      background: var(--bg-charcoal);
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     }
+
     canvas {
       display: block;
       width: 100vw;
       height: 100vh;
+      width: 100dvw;
+      height: 100dvh;
       outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #cadencia-loading {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background:
+        radial-gradient(circle at 50% 32%, rgba(224, 166, 59, 0.14), transparent 58%),
+        linear-gradient(180deg, #2a3139 0%, var(--bg-charcoal) 55%, var(--bg-charcoal-deep) 100%);
+      transition: opacity 0.28s ease-out, visibility 0.28s ease-out;
+    }
+
+    #cadencia-loading[data-state="ready"] {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    #cadencia-loading[hidden] {
+      display: none;
+    }
+
+    .lc-card {
+      width: min(440px, 100%);
+      background: var(--parchment);
+      color: var(--ink);
+      border: 2.5px solid var(--ink);
+      border-radius: 10px;
+      box-shadow: 6px 6px 0 #12161a;
+      padding: 28px 28px 24px;
+      text-align: center;
+      box-sizing: border-box;
+    }
+
+    .lc-emblem {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--parchment-tint);
+      border: 2px solid var(--ink);
+      border-radius: 50%;
+      box-shadow: 3px 3px 0 var(--ink);
+    }
+
+    .lc-emblem img {
+      width: 44px;
+      height: 44px;
+      display: block;
+    }
+
+    .lc-title {
+      margin: 0;
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+
+    .lc-subtitle {
+      margin: 6px 0 20px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+    }
+
+    .lc-progress-track {
+      position: relative;
+      height: 10px;
+      margin: 0 auto 14px;
+      background: var(--parchment-tint);
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .lc-progress-bar {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 42%;
+      background: repeating-linear-gradient(
+        -45deg,
+        var(--accent) 0 10px,
+        var(--accent-gold) 10px 20px
+      );
+      border-right: 2px solid var(--ink);
+      animation: lc-slide 1.35s ease-in-out infinite;
+    }
+
+    @keyframes lc-slide {
+      0% { transform: translateX(-105%); }
+      100% { transform: translateX(255%); }
+    }
+
+    #cadencia-status {
+      margin: 0;
+      font-size: 0.94rem;
+      line-height: 1.48;
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .lc-error-badge {
+      display: none;
+      margin: 0 auto 12px;
+      padding: 4px 10px;
+      width: fit-content;
+      font-size: 0.74rem;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--parchment);
+      background: var(--accent);
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+    }
+
+    .lc-browsers {
+      display: none;
+      margin: 16px 0 0;
+      padding: 12px 14px;
+      text-align: left;
+      font-size: 0.84rem;
+      line-height: 1.45;
+      color: var(--ink-muted);
+      background: var(--parchment-tint);
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+    }
+
+    .lc-browsers strong {
+      color: var(--ink);
+    }
+
+    #cadencia-loading[data-state="error"] .lc-progress-track {
+      display: none;
+    }
+
+    #cadencia-loading[data-state="error"] .lc-error-badge,
+    #cadencia-loading[data-state="error"] .lc-browsers {
+      display: block;
     }
   </style>
 </head>
 <body>
-  <canvas id="cadencia-canvas"></canvas>
+  <canvas id="cadencia-canvas" tabindex="0"></canvas>
+
+  <div id="cadencia-loading" data-state="loading" role="status" aria-live="polite">
+    <div class="lc-card">
+      <div class="lc-emblem">
+        <img src="cadencia.svg" alt="Cadencia" />
+      </div>
+      <h1 class="lc-title">Cadencia</h1>
+      <p class="lc-subtitle">Indoor Cycling &middot; Rust + WebGPU</p>
+      <div class="lc-error-badge">WebGPU Required</div>
+      <div class="lc-progress-track" aria-hidden="true">
+        <div class="lc-progress-bar"></div>
+      </div>
+      <p id="cadencia-status">Loading Cadencia&hellip;</p>
+      <div class="lc-browsers">
+        <strong>Supported WebGPU browsers:</strong> Google Chrome, Microsoft Edge, Safari 26+, or Firefox 141+ with hardware acceleration enabled.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var overlay = document.getElementById("cadencia-loading");
+      var statusEl = document.getElementById("cadencia-status");
+      var canvas = document.getElementById("cadencia-canvas");
+
+      window.__cadenciaReady = function () {
+        if (!overlay || overlay.getAttribute("data-state") === "error") {
+          return;
+        }
+        overlay.setAttribute("data-state", "ready");
+        window.setTimeout(function () {
+          if (overlay && overlay.getAttribute("data-state") === "ready") {
+            overlay.hidden = true;
+          }
+        }, 320);
+        if (canvas && typeof canvas.focus === "function") {
+          canvas.focus({ preventScroll: true });
+        }
+      };
+
+      window.__cadenciaError = function (message) {
+        if (statusEl) {
+          statusEl.textContent = message || "WebGPU is required to run Cadencia in the browser.";
+        }
+        if (overlay) {
+          overlay.hidden = false;
+          overlay.setAttribute("data-state", "error");
+        }
+      };
+
+      if (canvas) {
+        var blockMiddleClick = function (e) {
+          if (e.button === 1) {
+            e.preventDefault();
+          }
+        };
+        canvas.addEventListener("mousedown", blockMiddleClick, { passive: false });
+        canvas.addEventListener("auxclick", blockMiddleClick, { passive: false });
+      }
+
+      if (!("gpu" in navigator)) {
+        window.__cadenciaError(
+          "Your browser does not expose WebGPU (navigator.gpu). Please open Cadencia in a WebGPU-capable browser."
+        );
+      }
+
+      window.addEventListener("unhandledrejection", function (ev) {
+        if (!overlay || overlay.getAttribute("data-state") !== "loading") {
+          return;
+        }
+        var reason = ev && ev.reason ? String(ev.reason) : "Unknown initialization error.";
+        if (reason.indexOf("Using exceptions for control flow") !== -1) {
+          return;
+        }
+        window.__cadenciaError("Failed to launch Cadencia: " + reason);
+      });
+    })();
+  </script>
 </body>
 </html>
