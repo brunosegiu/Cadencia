@@ -451,7 +451,10 @@ fn load_glb(id: ModelId, bytes: &[u8]) -> LoadedModel {
                     | MaterialRole::HelmetAccent
             ) || (matches!(
                 id,
-                ModelId::RiderTorso | ModelId::RiderBodyMale | ModelId::RiderBodyFemale
+                ModelId::RiderTorso
+                    | ModelId::RiderBodyMale
+                    | ModelId::RiderBodyFemale
+                    | ModelId::RamblaPedestrian(_)
             ) && matches!(
                 role,
                 MaterialRole::Shorts

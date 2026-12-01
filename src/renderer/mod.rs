@@ -504,6 +504,7 @@ pub struct LigneClaireRenderer {
     cyclist_skeleton: Option<SkeletonInfo>,
     male_skeleton: Option<SkeletonInfo>,
     female_skeleton: Option<SkeletonInfo>,
+    model_skeletons: HashMap<ModelId, SkeletonInfo>,
     skin_params_buf: wgpu::Buffer,
     skin_jobs_buf: wgpu::Buffer,
     skin_bgl: wgpu::BindGroupLayout,
@@ -604,6 +605,12 @@ impl LigneClaireRenderer {
             .get(&ModelId::RiderBodyFemale)
             .and_then(|m| m.skeleton.clone())
             .or_else(|| cyclist_skeleton.clone());
+        let mut model_skeletons: HashMap<ModelId, SkeletonInfo> = HashMap::new();
+        for (&id, model) in &assets.models {
+            if let Some(skel) = &model.skeleton {
+                model_skeletons.insert(id, skel.clone());
+            }
+        }
 
         for (&id, model) in &assets.models {
             let mut m_min = Vec3::splat(f32::MAX);
@@ -1529,6 +1536,7 @@ impl LigneClaireRenderer {
             cyclist_skeleton,
             male_skeleton,
             female_skeleton,
+            model_skeletons,
             skin_params_buf,
             skin_jobs_buf,
             skin_bgl,
@@ -2756,7 +2764,7 @@ impl LigneClaireRenderer {
             spline,
             animals,
             cam_pos,
-            self.cyclist_skeleton.as_ref(),
+            &self.model_skeletons,
             &mut rider_parts,
         );
 
@@ -2883,11 +2891,16 @@ impl LigneClaireRenderer {
                 );
                 obj_count += 1;
 
-                let (sec_pos, mut sec_half) =
-                    transform_aabb(rp.transform, ms.bounds_center, ms.bounds_half_extents);
-                if is_skinned {
-                    sec_half += Vec3::splat(0.20);
-                }
+                let (sec_pos, sec_half) = if is_skinned && !is_cyclist_body {
+                    (part_pos, part_half + Vec3::splat(0.55))
+                } else {
+                    let (sp, mut sh) =
+                        transform_aabb(rp.transform, ms.bounds_center, ms.bounds_half_extents);
+                    if is_skinned {
+                        sh += Vec3::splat(0.20);
+                    }
+                    (sp, sh)
+                };
                 let sec_radius = sec_half.length().max(0.05);
 
                 if !is_skinned && multi_lod {

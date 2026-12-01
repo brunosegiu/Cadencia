@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use glam::{Mat4, Quat, Vec3};
 
 use crate::assets::{ModelId, SkeletonInfo};
@@ -1041,7 +1043,9 @@ impl AnimalSpecies {
             AnimalSpecies::Cow => ModelId::Cow(v),
             AnimalSpecies::Sheep => ModelId::Sheep(v),
             AnimalSpecies::Mulita => ModelId::Mulita(v),
-            AnimalSpecies::RamblaWalker | AnimalSpecies::RamblaSitter => ModelId::RiderTorso,
+            AnimalSpecies::RamblaWalker | AnimalSpecies::RamblaSitter => {
+                ModelId::RamblaPedestrian(v)
+            }
         }
     }
 
@@ -1711,6 +1715,164 @@ fn rambla_human_palette(variant: u8) -> RamblaHumanPalette {
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn compute_quadruped_bones(
+    species: AnimalSpecies,
+    walk_phase: f32,
+    walk_weight: f32,
+    eat_weight: f32,
+    anim_time: f32,
+    idle_head_yaw: f32,
+    skeleton: &SkeletonInfo,
+) -> [Mat4; MAX_CYCLIST_BONES] {
+    let pivot_rot = |pivot: Vec3, rot: Mat4| -> Mat4 {
+        Mat4::from_translation(pivot) * rot * Mat4::from_translation(-pivot)
+    };
+    let get_bind = |name: &str, fallback: Vec3| -> (Option<usize>, Vec3) {
+        if let Some(i) = skeleton.bone_index(name) {
+            let p = skeleton.bind_positions.get(i).copied().unwrap_or(fallback);
+            return (Some(i), p);
+        }
+        (None, fallback)
+    };
+    let mut bone_mats = [Mat4::IDENTITY; MAX_CYCLIST_BONES];
+    let set_bone = |mats: &mut [Mat4; MAX_CYCLIST_BONES], idx: Option<usize>, m: Mat4| {
+        if let Some(i) = idx {
+            if i < MAX_CYCLIST_BONES {
+                mats[i] = m;
+            }
+        }
+    };
+
+    let (i_pelvis, p_pelvis) = get_bind("Pelvis", Vec3::new(0.0, 0.90, -0.35));
+    let (i_chest, p_chest) = get_bind("Chest", Vec3::new(0.0, 0.95, 0.35));
+    let (i_neck, p_neck) = get_bind("Neck", Vec3::new(0.0, 1.05, 0.50));
+    let (i_head, p_head) = get_bind("Head", Vec3::new(0.0, 1.38, 0.72));
+    let (i_tail, p_tail) = get_bind("Tail", Vec3::new(0.0, 1.02, -0.60));
+    let (i_fl_u, p_fl_u) = get_bind("FrontLeg_L_Upper", Vec3::new(0.16, 0.85, 0.38));
+    let (i_fl_l, p_fl_l) = get_bind("FrontLeg_L_Lower", Vec3::new(0.16, 0.42, 0.38));
+    let (i_fr_u, p_fr_u) = get_bind("FrontLeg_R_Upper", Vec3::new(-0.16, 0.85, 0.38));
+    let (i_fr_l, p_fr_l) = get_bind("FrontLeg_R_Lower", Vec3::new(-0.16, 0.42, 0.38));
+    let (i_bl_u, p_bl_u) = get_bind("BackLeg_L_Upper", Vec3::new(0.16, 0.85, -0.40));
+    let (i_bl_l, p_bl_l) = get_bind("BackLeg_L_Lower", Vec3::new(0.16, 0.42, -0.40));
+    let (i_br_u, p_br_u) = get_bind("BackLeg_R_Upper", Vec3::new(-0.16, 0.85, -0.40));
+    let (i_br_l, p_br_l) = get_bind("BackLeg_R_Lower", Vec3::new(-0.16, 0.42, -0.40));
+
+    let ww = walk_weight.clamp(0.0, 1.0);
+    let ew = eat_weight.clamp(0.0, 1.0);
+    let body_h = p_pelvis.y.clamp(0.10, 1.35);
+
+    // 1. Pelvis: subtle walking stride bob, lateral sway, and breathing
+    let breath = (anim_time * 2.15).sin();
+    let stride_bob = 0.020 * walk_phase.sin().abs() * ww * body_h;
+    let stride_sway = 0.012 * walk_phase.cos() * ww * body_h;
+    let breath_y = 0.005 * breath * body_h;
+    let pelvis_roll = 0.024 * walk_phase.sin() * ww;
+    let m_pelvis = Mat4::from_translation(Vec3::new(stride_sway, stride_bob + breath_y, 0.0))
+        * pivot_rot(p_pelvis, Mat4::from_rotation_z(pelvis_roll));
+
+    // 2. Chest: counter-sway during walk + subtle forward dip during grazing (while hooves stay planted)
+    let chest_eat_pitch = match species {
+        AnimalSpecies::Mulita => 0.04 * ew,
+        AnimalSpecies::Horse => 0.10 * ew,
+        _ => 0.09 * ew,
+    };
+    let chest_walk_yaw = 0.032 * walk_phase.sin() * ww;
+    let chest_walk_roll = -0.020 * walk_phase.sin() * ww;
+    let m_chest = m_pelvis
+        * pivot_rot(
+            p_chest,
+            Mat4::from_euler(
+                glam::EulerRot::YXZ,
+                chest_walk_yaw,
+                chest_eat_pitch,
+                chest_walk_roll,
+            ),
+        );
+
+    // 3. Neck & Head: grazing downward pitch toward grass (+R_x pitches +Z forward downward toward -Y),
+    //    rhythmic chewing nod, side-to-side grass sweep & idle look-around
+    let (neck_eat_pitch, head_eat_pitch) = match species {
+        AnimalSpecies::Horse => (1.36, 0.08),
+        AnimalSpecies::Cow => (1.06, 0.06),
+        AnimalSpecies::Sheep => (1.08, 0.06),
+        AnimalSpecies::Mulita => (0.28, 0.12),
+        _ => (0.50, 0.0),
+    };
+    let chew_nod = (0.085 * (anim_time * 5.8).sin() + 0.042 * (anim_time * 9.4).cos()) * ew;
+    let walk_nod = 0.055 * (walk_phase * 2.0).sin() * ww * (1.0 - 0.7 * ew);
+    let idle_nod = 0.032 * (anim_time * 1.45).sin() * (1.0 - ew) * (1.0 - ww);
+    let graze_sweep_yaw =
+        (0.16 * (anim_time * 1.25).sin() + 0.05 * (anim_time * 3.1).cos()) * ew;
+    let total_head_yaw = idle_head_yaw * (1.0 - 0.65 * ew) + graze_sweep_yaw;
+
+    let neck_pitch = neck_eat_pitch * ew + walk_nod * 0.65 + idle_nod * 0.55;
+    let head_pitch = head_eat_pitch * ew + chew_nod + walk_nod * 0.35 + idle_nod * 0.45;
+    let m_neck = m_chest
+        * pivot_rot(
+            p_neck,
+            Mat4::from_euler(glam::EulerRot::YXZ, total_head_yaw * 0.55, neck_pitch, 0.0),
+        );
+    let m_head = m_neck
+        * pivot_rot(
+            p_head,
+            Mat4::from_euler(glam::EulerRot::YXZ, total_head_yaw * 0.45, head_pitch, 0.0),
+        );
+
+    // 4. Tail: fly-swatting lateral swish + gentle walking lift (+R_x lifts -Z tail upward)
+    let tail_scale = if species == AnimalSpecies::Mulita { 0.35 } else { 1.0 };
+    let tail_yaw = ((0.28 * (anim_time * 3.4).sin() + 0.14 * (anim_time * 5.6).cos())
+        * (0.65 + 0.35 * ew))
+        * tail_scale;
+    let tail_lift = (0.16 * ww + 0.06 * (0.5 + 0.5 * (anim_time * 2.1).sin())) * tail_scale;
+    let m_tail = m_pelvis
+        * pivot_rot(
+            p_tail,
+            Mat4::from_euler(glam::EulerRot::YXZ, tail_yaw, tail_lift, 0.0),
+        );
+
+    // 5. Natural 4-beat lateral walk cycle: FR (0), BL (pi/2), FL (pi), BR (3*pi/2)
+    //    +R_x swings -Y leg backward (-Z) and flexes lower leg backward during forward swing (cos < 0).
+    let leg_amp = species.leg_swing_amp_rad();
+    let leg_xforms = |parent: Mat4, p_upper: Vec3, p_lower: Vec3, phase_off: f32, parent_pitch: f32| -> (Mat4, Mat4) {
+        let p_leg = walk_phase + phase_off;
+        let idle_shift = (anim_time * 0.75 + phase_off).sin() * 0.025 * (1.0 - ww);
+        let upper_ang = p_leg.sin() * leg_amp * ww + idle_shift - parent_pitch;
+        let swing_lift = (-p_leg.cos()).max(0.0) * ww;
+        let lower_bend = swing_lift * leg_amp * 0.88;
+        let m_u = parent * pivot_rot(p_upper, Mat4::from_rotation_x(upper_ang));
+        let m_l = m_u * pivot_rot(p_lower, Mat4::from_rotation_x(lower_bend));
+        (m_u, m_l)
+    };
+
+    let (m_fr_u, m_fr_l) = leg_xforms(m_chest, p_fr_u, p_fr_l, 0.0, chest_eat_pitch);
+    let (m_bl_u, m_bl_l) = leg_xforms(m_pelvis, p_bl_u, p_bl_l, std::f32::consts::FRAC_PI_2, 0.0);
+    let (m_fl_u, m_fl_l) = leg_xforms(m_chest, p_fl_u, p_fl_l, std::f32::consts::PI, chest_eat_pitch);
+    let (m_br_u, m_br_l) = leg_xforms(
+        m_pelvis,
+        p_br_u,
+        p_br_l,
+        3.0 * std::f32::consts::FRAC_PI_2,
+        0.0,
+    );
+
+    set_bone(&mut bone_mats, i_pelvis, m_pelvis);
+    set_bone(&mut bone_mats, i_chest, m_chest);
+    set_bone(&mut bone_mats, i_neck, m_neck);
+    set_bone(&mut bone_mats, i_head, m_head);
+    set_bone(&mut bone_mats, i_tail, m_tail);
+    set_bone(&mut bone_mats, i_fl_u, m_fl_u);
+    set_bone(&mut bone_mats, i_fl_l, m_fl_l);
+    set_bone(&mut bone_mats, i_fr_u, m_fr_u);
+    set_bone(&mut bone_mats, i_fr_l, m_fr_l);
+    set_bone(&mut bone_mats, i_bl_u, m_bl_u);
+    set_bone(&mut bone_mats, i_bl_l, m_bl_l);
+    set_bone(&mut bone_mats, i_br_u, m_br_u);
+    set_bone(&mut bone_mats, i_br_l, m_br_l);
+
+    bone_mats
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn compute_rambla_human_bones(
     seated: bool,
     has_mate: bool,
@@ -1719,13 +1881,13 @@ pub fn compute_rambla_human_bones(
     sip_weight: f32,
     anim_time: f32,
     head_yaw_extra: f32,
-    cyclist_skeleton: Option<&SkeletonInfo>,
+    pedestrian_skeleton: Option<&SkeletonInfo>,
 ) -> HumanPoseResult {
     let pivot_rot = |pivot: Vec3, rot: Mat4| -> Mat4 {
         Mat4::from_translation(pivot) * rot * Mat4::from_translation(-pivot)
     };
     let get_bind = |name: &str, default_idx: usize, fallback: Vec3| -> (Option<usize>, Vec3) {
-        if let Some(skel) = cyclist_skeleton {
+        if let Some(skel) = pedestrian_skeleton {
             if let Some(i) = skel.bone_index(name) {
                 let p = skel.bind_positions.get(i).copied().unwrap_or(fallback);
                 return (Some(i), p);
@@ -1742,46 +1904,45 @@ pub fn compute_rambla_human_bones(
         }
     };
 
-    let (i_pelvis, _) = get_bind("Pelvis", 0, Vec3::ZERO);
-    let (i_spine, p_spine) = get_bind("Spine", 1, Vec3::new(0.0, 0.105, -0.030));
-    let (i_neck, p_neck) = get_bind("Neck", 2, Vec3::new(0.0, 0.415, -0.236));
-    let (i_head, p_head) = get_bind("Head", 3, Vec3::new(0.0, 0.478, -0.284));
-    let (i_th_r, p_th_r) = get_bind("Thigh_R", 13, Vec3::new(0.0816, 0.0, 0.0));
-    let (i_ca_r, p_ca_r) = get_bind("Calf_R", 14, Vec3::new(0.0836, -0.267, -0.337));
-    let (i_fo_r, p_fo_r) = get_bind("Foot_R", 15, Vec3::new(0.124, -0.6477, -0.198));
-    let (i_th_l, p_th_l) = get_bind("Thigh_L", 10, Vec3::new(-0.0816, 0.0, 0.0));
-    let (i_ca_l, p_ca_l) = get_bind("Calf_L", 11, Vec3::new(-0.0836, -0.267, -0.337));
-    let (i_fo_l, p_fo_l) = get_bind("Foot_L", 12, Vec3::new(-0.124, -0.6477, -0.198));
-    let (i_ua_r, p_ua_r) = get_bind("UpperArm_R", 7, Vec3::new(0.1376, 0.335, -0.195));
-    let (i_fa_r, p_fa_r) = get_bind("Forearm_R", 8, Vec3::new(0.172, 0.052, -0.356));
-    let (i_ha_r, p_ha_r) = get_bind("Hand_R", 9, Vec3::new(0.198, -0.062, -0.574));
-    let (i_ua_l, p_ua_l) = get_bind("UpperArm_L", 4, Vec3::new(-0.1376, 0.335, -0.195));
-    let (i_fa_l, p_fa_l) = get_bind("Forearm_L", 5, Vec3::new(-0.172, 0.052, -0.356));
-    let (i_ha_l, p_ha_l) = get_bind("Hand_L", 6, Vec3::new(-0.198, -0.062, -0.574));
+    // Canonical upright standing bind positions (ground/soles flush at Y = 0, facing -Z forward, +X right)
+    let (i_pelvis, _p_pelvis) = get_bind("Pelvis", 0, Vec3::new(0.0, 0.92, 0.0));
+    let (i_spine, p_spine) = get_bind("Spine", 1, Vec3::new(0.0, 1.04, 0.0));
+    let (i_neck, p_neck) = get_bind("Neck", 2, Vec3::new(0.0, 1.44, 0.0));
+    let (i_head, p_head) = get_bind("Head", 3, Vec3::new(0.0, 1.53, 0.0));
+    let (i_ua_l, p_ua_l) = get_bind("UpperArm_L", 4, Vec3::new(-0.19, 1.40, 0.0));
+    let (i_fa_l, p_fa_l) = get_bind("Forearm_L", 5, Vec3::new(-0.24, 1.12, 0.0));
+    let (i_ha_l, p_ha_l) = get_bind("Hand_L", 6, Vec3::new(-0.26, 0.87, -0.02));
+    let (i_ua_r, p_ua_r) = get_bind("UpperArm_R", 7, Vec3::new(0.19, 1.40, 0.0));
+    let (i_fa_r, p_fa_r) = get_bind("Forearm_R", 8, Vec3::new(0.24, 1.12, 0.0));
+    let (i_ha_r, p_ha_r) = get_bind("Hand_R", 9, Vec3::new(0.26, 0.87, -0.02));
+    let (i_th_l, p_th_l) = get_bind("Thigh_L", 10, Vec3::new(-0.10, 0.90, 0.0));
+    let (i_ca_l, p_ca_l) = get_bind("Calf_L", 11, Vec3::new(-0.10, 0.48, 0.0));
+    let (i_fo_l, p_fo_l) = get_bind("Foot_L", 12, Vec3::new(-0.10, 0.08, 0.0));
+    let (i_th_r, p_th_r) = get_bind("Thigh_R", 13, Vec3::new(0.10, 0.90, 0.0));
+    let (i_ca_r, p_ca_r) = get_bind("Calf_R", 14, Vec3::new(0.10, 0.48, 0.0));
+    let (i_fo_r, p_fo_r) = get_bind("Foot_R", 15, Vec3::new(0.10, 0.08, 0.0));
 
     let sip = if has_mate { sip_weight.clamp(0.0, 1.0) } else { 0.0 };
-    let breath = 0.012 * (anim_time * 2.1).sin();
+    let breath = 0.010 * (anim_time * 2.1).sin();
 
-    let (hip_y, spine_pitch, spine_yaw, spine_roll, neck_pitch, head_pitch, head_yaw) = if seated {
+    // Upright spine, neck & head motion (negative R_x pitches +Y spine/head gently forward toward -Z)
+    let (spine_pitch, spine_yaw, spine_roll, neck_pitch, head_pitch, head_yaw) = if seated {
         (
-            0.530,
-            0.62 + breath,
+            0.04 + breath,
             0.03 * (anim_time * 0.7).sin(),
             0.0,
-            -0.15,
-            -0.33 - 0.14 * sip,
+            -0.03,
+            -0.04 - 0.14 * sip,
             head_yaw_extra * 0.65,
         )
     } else {
         let ww = walk_weight.clamp(0.0, 1.0);
-        let stride_bob = (0.022 * walk_phase.sin().abs() - 0.014) * ww;
         (
-            0.905 + stride_bob,
-            0.56 + breath + 0.02 * ww,
+            -0.02 + breath - 0.02 * ww,
             -0.055 * walk_phase.sin() * ww,
-            0.022 * walk_phase.cos() * ww,
-            -0.12,
-            -0.30 - 0.16 * sip,
+            0.020 * walk_phase.cos() * ww,
+            -0.02,
+            -0.03 - 0.16 * sip,
             head_yaw_extra * 0.55,
         )
     };
@@ -1802,17 +1963,27 @@ pub fn compute_rambla_human_bones(
             Mat4::from_euler(glam::EulerRot::YXZ, head_yaw * 0.6, head_pitch, 0.0),
         );
 
-    // Legs: REST_TH = 0.90, REST_CA = -0.35, REST_FO = 0.0
+    // Derive rest-pose leg angles directly from the skeleton bind positions (near 0.0 for upright standing)
+    let leg_rest_pitch = |top: Vec3, bot: Vec3| -> f32 {
+        let v = (bot - top).normalize_or_zero();
+        (-v.z).atan2(-v.y)
+    };
+    let rest_th_r = leg_rest_pitch(p_th_r, p_ca_r);
+    let rest_ca_r = leg_rest_pitch(p_ca_r, p_fo_r);
+    let rest_th_l = leg_rest_pitch(p_th_l, p_ca_l);
+    let rest_ca_l = leg_rest_pitch(p_ca_l, p_fo_l);
+
+    // Legs: +R_x swings -Y leg forward (-Z); -R_x bends knee backward so shin drops / lifts cleanly
     let (th_r, ca_r, fo_r, th_l, ca_l, fo_l) = if seated {
-        (1.44, -0.14, 0.02, 1.46, -0.05, 0.02)
+        (1.48, -0.06, 0.0, 1.50, 0.02, 0.0)
     } else {
         let ww = walk_weight.clamp(0.0, 1.0);
         let leg_angles = |phase: f32| -> (f32, f32, f32) {
             let th = 0.36 * phase.sin() * ww;
-            // Swing leg has cos(phase) < 0 -> bend knee backward (ca < th) so shoe clears pavement
-            let swing_lift = (-phase.cos()).max(0.0) * ww;
-            let ca = th - 0.58 * swing_lift - 0.08 * ww;
-            let fo = -0.14 * phase.cos() * ww;
+            // Forward swing has cos(phase) > 0: bend knee backward (ca < th) so shoe clears tiles
+            let swing_lift = phase.cos().max(0.0) * ww;
+            let ca = th - 0.56 * swing_lift - 0.05 * ww;
+            let fo = 0.10 * phase.cos() * ww;
             (th, ca, fo)
         };
         let (tr, cr, fr) = leg_angles(walk_phase);
@@ -1820,44 +1991,61 @@ pub fn compute_rambla_human_bones(
         (tr, cr, fr, tl, cl, fl)
     };
 
-    let d_th_r = th_r - 0.90;
-    let d_ca_r = ca_r - (-0.35);
+    let d_th_r = th_r - rest_th_r;
+    let d_ca_r = ca_r - rest_ca_r;
     let m_th_r = pivot_rot(p_th_r, Mat4::from_rotation_x(d_th_r));
     let m_ca_r = m_th_r * pivot_rot(p_ca_r, Mat4::from_rotation_x(d_ca_r - d_th_r));
     let m_fo_r = m_ca_r * pivot_rot(p_fo_r, Mat4::from_rotation_x(fo_r - d_ca_r));
 
-    let d_th_l = th_l - 0.90;
-    let d_ca_l = ca_l - (-0.35);
+    let d_th_l = th_l - rest_th_l;
+    let d_ca_l = ca_l - rest_ca_l;
     let m_th_l = pivot_rot(p_th_l, Mat4::from_rotation_x(d_th_l));
     let m_ca_l = m_th_l * pivot_rot(p_ca_l, Mat4::from_rotation_x(d_ca_l - d_th_l));
     let m_fo_l = m_ca_l * pivot_rot(p_fo_l, Mat4::from_rotation_x(fo_l - d_ca_l));
 
-    // Arms:
-    // Bind UpperArm points down-forward at +0.518 rad; Forearm has +0.571 rad bind elbow bend.
+    // Vertical root offset relative to ground-origin (Y = 0 soles): keep the LOWEST posed ankle exactly at
+    // its bind height so the stance shoe sole stays flush with the tiled promenade while walking, and so
+    // seated shoe soles plant flush on the sidewalk with the pelvis lowered cleanly onto the Rambla bench.
+    let foot_drop_r = p_fo_r.y - m_fo_r.transform_point3(p_fo_r).y;
+    let foot_drop_l = p_fo_l.y - m_fo_l.transform_point3(p_fo_l).y;
+    let hip_y = foot_drop_r.max(foot_drop_l);
+
+    // Derive rest-pose arm angles from the skeleton bind positions so male/female silhouettes pose uniformly
+    let arm_rest = |sh: Vec3, el: Vec3, ha: Vec3| -> (f32, f32, f32) {
+        let v_ua = (el - sh).normalize_or_zero();
+        let v_fa = (ha - el).normalize_or_zero();
+        let ua_pitch = (-v_ua.z).atan2(-v_ua.y);
+        let ua_roll = v_ua.x.atan2(-v_ua.y);
+        let fa_pitch = (-v_fa.z).atan2(-v_fa.y);
+        (ua_pitch, ua_roll, fa_pitch - ua_pitch)
+    };
+    let (rest_ua_r_pitch, rest_ua_r_roll, rest_el_r) = arm_rest(p_ua_r, p_fa_r, p_ha_r);
+    let (rest_ua_l_pitch, rest_ua_l_roll, rest_el_l) = arm_rest(p_ua_l, p_fa_l, p_ha_l);
+
     let (ua_r_pitch, ua_r_roll, fa_r_bend, fa_r_yaw, ua_l_pitch, ua_l_roll, fa_l_bend, fa_l_yaw) =
         if has_mate {
             // Left arm cradles the termo snugly against left ribs; right arm lifts the mate toward the mouth on sip!
             (
-                0.18 + 0.78 * sip,
-                -0.12 - 0.08 * sip,
-                1.46 + 0.62 * sip,
-                0.46 + 0.24 * sip,
-                0.08,
-                0.14,
-                1.38,
-                -0.30,
+                0.22 + 0.72 * sip,
+                -0.10 - 0.12 * sip,
+                1.42 + 0.48 * sip,
+                0.38 + 0.24 * sip,
+                0.12,
+                0.10,
+                1.40,
+                -0.28,
             )
         } else if seated {
-            // Relaxed arms resting on thighs
-            (0.36, -0.06, 0.94, 0.22, 0.36, 0.06, 0.94, -0.22)
+            // Relaxed arms resting forward on thighs
+            (0.38, -0.06, 0.96, 0.22, 0.38, 0.06, 0.96, -0.22)
         } else {
             // Counter-phase natural walking arm swing
             let ww = walk_weight.clamp(0.0, 1.0);
-            let sw_r = -0.32 * walk_phase.sin() * ww;
-            let sw_l = 0.32 * walk_phase.sin() * ww;
-            let eb_r = 0.24 + 0.16 * sw_r.max(0.0);
-            let eb_l = 0.24 + 0.16 * sw_l.max(0.0);
-            (sw_r, 0.04, eb_r, 0.06, sw_l, -0.04, eb_l, -0.06)
+            let sw_r = -0.34 * walk_phase.sin() * ww;
+            let sw_l = 0.34 * walk_phase.sin() * ww;
+            let eb_r = 0.22 + 0.16 * sw_r.max(0.0);
+            let eb_l = 0.22 + 0.16 * sw_l.max(0.0);
+            (sw_r, 0.05, eb_r, 0.06, sw_l, -0.05, eb_l, -0.06)
         };
 
     let m_ua_r = m_spine
@@ -1866,14 +2054,14 @@ pub fn compute_rambla_human_bones(
             Mat4::from_euler(
                 glam::EulerRot::YXZ,
                 0.0,
-                ua_r_pitch - 0.518 - spine_pitch,
-                ua_r_roll,
+                ua_r_pitch - rest_ua_r_pitch - spine_pitch,
+                ua_r_roll - rest_ua_r_roll,
             ),
         );
     let m_fa_r = m_ua_r
         * pivot_rot(
             p_fa_r,
-            Mat4::from_euler(glam::EulerRot::YXZ, fa_r_yaw, fa_r_bend - 0.571, 0.0),
+            Mat4::from_euler(glam::EulerRot::YXZ, fa_r_yaw, fa_r_bend - rest_el_r, 0.0),
         );
     let m_ha_r = m_fa_r;
 
@@ -1883,14 +2071,14 @@ pub fn compute_rambla_human_bones(
             Mat4::from_euler(
                 glam::EulerRot::YXZ,
                 0.0,
-                ua_l_pitch - 0.518 - spine_pitch,
-                ua_l_roll,
+                ua_l_pitch - rest_ua_l_pitch - spine_pitch,
+                ua_l_roll - rest_ua_l_roll,
             ),
         );
     let m_fa_l = m_ua_l
         * pivot_rot(
             p_fa_l,
-            Mat4::from_euler(glam::EulerRot::YXZ, fa_l_yaw, fa_l_bend - 0.571, 0.0),
+            Mat4::from_euler(glam::EulerRot::YXZ, fa_l_yaw, fa_l_bend - rest_el_l, 0.0),
         );
     let m_ha_l = m_fa_l;
 
@@ -1911,9 +2099,9 @@ pub fn compute_rambla_human_bones(
     set_bone(&mut bone_mats, i_fa_l, m_fa_l);
     set_bone(&mut bone_mats, i_ha_l, m_ha_l);
 
-    let hand_r_local = m_ha_r.transform_point3(p_ha_r + Vec3::new(-0.015, 0.015, -0.035));
-    let forearm_l_local = m_fa_l.transform_point3(p_fa_l.lerp(p_ha_l, 0.42));
-    let head_local_mouth = m_head.transform_point3(Vec3::new(0.0, 0.515, -0.390));
+    let hand_r_local = m_ha_r.transform_point3(p_ha_r + Vec3::new(-0.015, -0.025, -0.030));
+    let forearm_l_local = m_fa_l.transform_point3(p_fa_l.lerp(p_ha_l, 0.45));
+    let head_local_mouth = m_head.transform_point3(p_head + Vec3::new(0.0, 0.0535, -0.110));
 
     HumanPoseResult {
         bone_mats,
@@ -1929,7 +2117,7 @@ pub fn build_animal_draw_parts(
     spline: &RouteSpline,
     animals: &[DynamicAnimal],
     cam_pos: Vec3,
-    cyclist_skeleton: Option<&SkeletonInfo>,
+    model_skeletons: &HashMap<ModelId, SkeletonInfo>,
     out: &mut Vec<RiderPartDraw>,
 ) {
     if animals.is_empty() {
@@ -1959,6 +2147,7 @@ pub fn build_animal_draw_parts(
 
         let t = a.anim_time + a.phase_seed;
         let idle_head_yaw = 0.24 * (t * 0.85).sin() + 0.11 * (t * 1.9).cos();
+        let model_id = a.species.model_id(a.variant);
 
         if is_rambla_human {
             let seated = a.species == AnimalSpecies::RamblaSitter;
@@ -1977,7 +2166,7 @@ pub fn build_animal_draw_parts(
                 sip_pulse,
                 t,
                 idle_head_yaw,
-                cyclist_skeleton,
+                model_skeletons.get(&model_id),
             );
             let fwd_3d = (s_c.tangent * a.rel_yaw.cos() + s_c.right * a.rel_yaw.sin()).normalize_or_zero();
             let z_back = -fwd_3d;
@@ -1994,7 +2183,7 @@ pub fn build_animal_draw_parts(
             let pal = rambla_human_palette(a.variant);
             let obj_id = 80 + ((idx as u32) % 96);
             out.push(RiderPartDraw {
-                model: ModelId::RiderTorso,
+                model: model_id,
                 transform,
                 jersey_primary: pal.shirt_primary,
                 jersey_secondary: pal.shirt_secondary,
@@ -2008,7 +2197,7 @@ pub fn build_animal_draw_parts(
                 hair_color: Some(pal.hair),
                 shoe_main_color: Some(pal.shoe_main),
                 shoe_accent_color: Some(pal.shoe_accent),
-                hide_helmet: true,
+                hide_helmet: false,
                 object_id: obj_id,
                 skin_pose_r: [0.0, 0.0, 0.0, 8.0],
                 skin_pose_l: [0.0; 4],
@@ -2100,8 +2289,38 @@ pub fn build_animal_draw_parts(
             pos_c.extend(1.0),
         ) * Mat4::from_scale(Vec3::splat(a.scale));
 
+        let (skin_pose_r, skin_pose_l, bone_matrices) =
+            if let Some(skel) = model_skeletons.get(&model_id) {
+                let quad_bones = compute_quadruped_bones(
+                    a.species,
+                    a.walk_phase,
+                    a.walk_weight,
+                    a.eat_weight,
+                    t,
+                    idle_head_yaw,
+                    skel,
+                );
+                ([0.0, 0.0, 0.0, 8.0], [0.0; 4], Some(quad_bones))
+            } else {
+                (
+                    [
+                        a.walk_phase,
+                        a.walk_weight,
+                        a.eat_weight,
+                        a.species.skin_mode(),
+                    ],
+                    [
+                        t,
+                        idle_head_yaw,
+                        a.species.eat_pitch_max_rad(),
+                        a.species.leg_swing_amp_rad(),
+                    ],
+                    None,
+                )
+            };
+
         out.push(RiderPartDraw {
-            model: a.species.model_id(a.variant),
+            model: model_id,
             transform,
             jersey_primary: [1.0; 4],
             jersey_secondary: [1.0; 4],
@@ -2117,19 +2336,9 @@ pub fn build_animal_draw_parts(
             shoe_accent_color: None,
             hide_helmet: false,
             object_id: 80 + ((idx as u32) % 96),
-            skin_pose_r: [
-                a.walk_phase,
-                a.walk_weight,
-                a.eat_weight,
-                a.species.skin_mode(),
-            ],
-            skin_pose_l: [
-                t,
-                idle_head_yaw,
-                a.species.eat_pitch_max_rad(),
-                a.species.leg_swing_amp_rad(),
-            ],
-            bone_matrices: None,
+            skin_pose_r,
+            skin_pose_l,
+            bone_matrices,
         });
     }
 }
@@ -2139,38 +2348,308 @@ mod tests {
     use super::*;
 
     #[test]
+    fn non_rider_skinned_meshes_are_single_manifold_and_rigged() {
+        use std::collections::HashSet;
+
+        const QUADRUPED_BONES: [&str; 13] = [
+            "Pelvis",
+            "Chest",
+            "Neck",
+            "Head",
+            "Tail",
+            "FrontLeg_L_Upper",
+            "FrontLeg_L_Lower",
+            "FrontLeg_R_Upper",
+            "FrontLeg_R_Lower",
+            "BackLeg_L_Upper",
+            "BackLeg_L_Lower",
+            "BackLeg_R_Upper",
+            "BackLeg_R_Lower",
+        ];
+        const PEDESTRIAN_BONES: [&str; 16] = [
+            "Pelvis",
+            "Spine",
+            "Neck",
+            "Head",
+            "UpperArm_L",
+            "Forearm_L",
+            "Hand_L",
+            "UpperArm_R",
+            "Forearm_R",
+            "Hand_R",
+            "Thigh_L",
+            "Calf_L",
+            "Foot_L",
+            "Thigh_R",
+            "Calf_R",
+            "Foot_R",
+        ];
+
+        fn find_root(parent: &mut [usize], mut x: usize) -> usize {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        }
+        fn union_nodes(parent: &mut [usize], a: usize, b: usize) {
+            let ra = find_root(parent, a);
+            let rb = find_root(parent, b);
+            if ra != rb {
+                parent[ra] = rb;
+            }
+        }
+
+        let assets = crate::assets::AssetBank::load_embedded();
+        let mut checks: Vec<(ModelId, &[&str])> = Vec::with_capacity(20);
+        for v in 0..4u8 {
+            checks.push((ModelId::Horse(v), &QUADRUPED_BONES));
+            checks.push((ModelId::Cow(v), &QUADRUPED_BONES));
+            checks.push((ModelId::Sheep(v), &QUADRUPED_BONES));
+            checks.push((ModelId::Mulita(v), &QUADRUPED_BONES));
+            checks.push((ModelId::RamblaPedestrian(v), &PEDESTRIAN_BONES));
+        }
+
+        for (model_id, expected_bones) in checks {
+            let model = assets
+                .models
+                .get(&model_id)
+                .unwrap_or_else(|| panic!("missing embedded model {model_id:?}"));
+            let skel = model
+                .skeleton
+                .as_ref()
+                .unwrap_or_else(|| panic!("{model_id:?} must have a glTF skeleton"));
+            assert_eq!(
+                skel.bone_names.len(),
+                expected_bones.len(),
+                "{model_id:?} expected {} bones, got {} ({:?})",
+                expected_bones.len(),
+                skel.bone_names.len(),
+                skel.bone_names
+            );
+            for &bname in expected_bones {
+                assert!(
+                    skel.bone_index(bname).is_some(),
+                    "{model_id:?} missing canonical bone '{bname}'"
+                );
+            }
+
+            // Merge vertices across all MeshSections by quantized position (1e-4 m) and check
+            // connected components via union-find + verify zero unweighted vertices
+            let mut pos_to_id: HashMap<(i64, i64, i64), usize> = HashMap::new();
+            let mut parent: Vec<usize> = Vec::new();
+            let mut unweighted_verts = 0usize;
+            let mut used_joints: HashSet<u8> = HashSet::new();
+            let bone_count = skel.bone_names.len() as u8;
+
+            for sec in &model.sections {
+                assert_eq!(
+                    sec.vertices.len(),
+                    sec.skin_weights.len(),
+                    "{model_id:?} skin_weights length mismatch"
+                );
+                let mut local_ids = Vec::with_capacity(sec.vertices.len());
+                for (v, sw) in sec.vertices.iter().zip(sec.skin_weights.iter()) {
+                    let key = (
+                        (v.pos[0] * 10_000.0).round() as i64,
+                        (v.pos[1] * 10_000.0).round() as i64,
+                        (v.pos[2] * 10_000.0).round() as i64,
+                    );
+                    let id = *pos_to_id.entry(key).or_insert_with(|| {
+                        let next = parent.len();
+                        parent.push(next);
+                        next
+                    });
+                    local_ids.push(id);
+
+                    let w_sum: u32 = sw.weights.iter().map(|&w| w as u32).sum();
+                    if w_sum == 0 {
+                        unweighted_verts += 1;
+                    }
+                    for (&j, &w) in sw.joints.iter().zip(sw.weights.iter()) {
+                        if w > 0 {
+                            assert!(
+                                j < bone_count,
+                                "{model_id:?} has out-of-range joint index {j} >= {bone_count}"
+                            );
+                            used_joints.insert(j);
+                        }
+                    }
+                }
+                for tri in sec.indices.chunks_exact(3) {
+                    let a = local_ids[tri[0] as usize];
+                    let b = local_ids[tri[1] as usize];
+                    let c = local_ids[tri[2] as usize];
+                    union_nodes(&mut parent, a, b);
+                    union_nodes(&mut parent, b, c);
+                }
+            }
+
+            assert!(
+                !parent.is_empty(),
+                "{model_id:?} must contain non-empty geometry"
+            );
+            let mut roots = HashSet::new();
+            for i in 0..parent.len() {
+                roots.insert(find_root(&mut parent, i));
+            }
+            assert_eq!(
+                roots.len(),
+                1,
+                "{model_id:?} must be 1 single connected mesh, found {} components",
+                roots.len()
+            );
+            assert_eq!(
+                unweighted_verts, 0,
+                "{model_id:?} has {unweighted_verts} unweighted vertices"
+            );
+            assert_eq!(
+                used_joints.len(),
+                expected_bones.len(),
+                "{model_id:?} expected all {} bones weighted, only {} referenced",
+                expected_bones.len(),
+                used_joints.len()
+            );
+        }
+    }
+
+    #[test]
     fn rambla_human_rig_poses_stand_sit_and_sip_cleanly() {
-        // 1. Standing pose plants feet near y=0 (foot joint at ~0.070 above ground -> sole at ~0.002)
-        let stand = compute_rambla_human_bones(false, false, 0.0, 0.0, 0.0, 0.0, 0.0, None);
-        let foot_r_world_y = stand.hip_y
-            + stand.bone_mats[15]
-                .transform_point3(Vec3::new(0.124, -0.6477, -0.198))
-                .y;
-        assert!(
-            (foot_r_world_y - 0.070).abs() < 0.02,
-            "standing ankle height should plant shoe sole on ground, got y={foot_r_world_y}"
-        );
+        let assets = crate::assets::AssetBank::load_embedded();
+        for variant in 0..4u8 {
+            let model = assets.get(ModelId::RamblaPedestrian(variant));
+            let skel = model.skeleton.as_ref().expect("pedestrian skeleton");
+            let i_fo_r = skel.bone_index("Foot_R").expect("Foot_R");
+            let i_th_r = skel.bone_index("Thigh_R").expect("Thigh_R");
+            let i_ca_r = skel.bone_index("Calf_R").expect("Calf_R");
+            let i_pelvis = skel.bone_index("Pelvis").expect("Pelvis");
+            let foot_r_bind = skel.bind_positions[i_fo_r];
+            let knee_r_bind = skel.bind_positions[i_ca_r];
+            let pelvis_bind = skel.bind_positions[i_pelvis];
 
-        // 2. Sipping brings right hand close to mouth compared to relaxed mate carry
-        let carry = compute_rambla_human_bones(false, true, 0.0, 0.0, 0.0, 0.0, 0.0, None);
-        let sip = compute_rambla_human_bones(false, true, 0.0, 0.0, 1.0, 0.0, 0.0, None);
-        let carry_dist = carry.hand_r_local.distance(carry.head_local_mouth);
-        let sip_dist = sip.hand_r_local.distance(sip.head_local_mouth);
-        assert!(
-            sip_dist < carry_dist && sip_dist < 0.25,
-            "sipping must bring mate near mouth (carry={carry_dist:.3}, sip={sip_dist:.3})"
-        );
+            // 1. Standing pose plants feet flush at rest height (ankle at ~0.078 -> sole at 0.00)
+            let stand = compute_rambla_human_bones(false, false, 0.0, 0.0, 0.0, 0.0, 0.0, Some(skel));
+            let foot_r_world_y = stand.hip_y + stand.bone_mats[i_fo_r].transform_point3(foot_r_bind).y;
+            assert!(
+                (foot_r_world_y - foot_r_bind.y).abs() < 0.015,
+                "variant {variant} standing ankle height should plant shoe sole on ground, got y={foot_r_world_y}"
+            );
 
-        // 3. Seated pose places feet cleanly on sidewalk and thighs forward on bench
-        let sit = compute_rambla_human_bones(true, true, 0.0, 0.0, 0.5, 1.0, 0.0, None);
-        let sit_foot_y = sit.hip_y
-            + sit.bone_mats[15]
-                .transform_point3(Vec3::new(0.124, -0.6477, -0.198))
-                .y;
-        assert!(
-            (sit_foot_y - 0.070).abs() < 0.03,
-            "seated ankle height should rest shoe sole on sidewalk, got y={sit_foot_y}"
-        );
+            // 2. Sipping brings right hand close to mouth compared to relaxed mate carry
+            let carry = compute_rambla_human_bones(false, true, 0.0, 0.0, 0.0, 0.0, 0.0, Some(skel));
+            let sip = compute_rambla_human_bones(false, true, 0.0, 0.0, 1.0, 0.0, 0.0, Some(skel));
+            let carry_dist = carry.hand_r_local.distance(carry.head_local_mouth);
+            let sip_dist = sip.hand_r_local.distance(sip.head_local_mouth);
+            assert!(
+                sip_dist < carry_dist && sip_dist < 0.25,
+                "variant {variant} sipping must bring mate near mouth (carry={carry_dist:.3}, sip={sip_dist:.3})"
+            );
+
+            // 3. Seated pose places feet cleanly on sidewalk, pelvis on bench (~0.46..0.55m), and knees forward
+            let sit = compute_rambla_human_bones(true, true, 0.0, 0.0, 0.5, 1.0, 0.0, Some(skel));
+            let sit_foot_y = sit.hip_y + sit.bone_mats[i_fo_r].transform_point3(foot_r_bind).y;
+            assert!(
+                (sit_foot_y - foot_r_bind.y).abs() < 0.015,
+                "variant {variant} seated ankle height should rest shoe sole on sidewalk, got y={sit_foot_y}"
+            );
+            let sit_pelvis_y = sit.hip_y + sit.bone_mats[i_pelvis].transform_point3(pelvis_bind).y;
+            assert!(
+                (0.45..=0.56).contains(&sit_pelvis_y),
+                "variant {variant} seated pelvis should sit on bench height, got y={sit_pelvis_y:.3}"
+            );
+            let sit_knee = sit.bone_mats[i_th_r].transform_point3(knee_r_bind);
+            assert!(
+                sit_knee.z < -0.35,
+                "variant {variant} seated thigh should extend forward (-Z) onto bench, got knee={sit_knee:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quadruped_skeletal_bones_walk_and_graze_cleanly() {
+        let assets = crate::assets::AssetBank::load_embedded();
+        let species_cases = [
+            (AnimalSpecies::Horse, ModelId::Horse(0), 0.35_f32),
+            (AnimalSpecies::Cow, ModelId::Cow(0), 0.28_f32),
+            (AnimalSpecies::Sheep, ModelId::Sheep(0), 0.15_f32),
+            (AnimalSpecies::Mulita, ModelId::Mulita(0), 0.02_f32),
+        ];
+
+        for (species, model_id, min_graze_drop) in species_cases {
+            let model = assets.get(model_id);
+            let skel = model.skeleton.as_ref().expect("quadruped skeleton");
+            let i_head = skel.bone_index("Head").expect("Head");
+            let i_fr_l = skel.bone_index("FrontLeg_R_Lower").expect("FrontLeg_R_Lower");
+            let i_bl_l = skel.bone_index("BackLeg_L_Lower").expect("BackLeg_L_Lower");
+
+            // Find front-most snout vertex (max Z) and front-right hoof vertex (min Y near FrontLeg_R_Lower)
+            let mut snout_bind = skel.bind_positions[i_head];
+            for sec in &model.sections {
+                for v in &sec.vertices {
+                    if v.pos[2] > snout_bind.z {
+                        snout_bind = Vec3::from(v.pos);
+                    }
+                }
+            }
+            let p_fr_l = skel.bind_positions[i_fr_l];
+            let p_bl_l = skel.bind_positions[i_bl_l];
+            let fr_hoof_bind = Vec3::new(p_fr_l.x, 0.0, p_fr_l.z);
+            let bl_hoof_bind = Vec3::new(p_bl_l.x, 0.0, p_bl_l.z);
+
+            let idle = compute_quadruped_bones(species, 0.0, 0.0, 0.0, 0.0, 0.0, skel);
+            let graze = compute_quadruped_bones(species, 0.0, 0.0, 1.0, 0.0, 0.0, skel);
+            let walk_a = compute_quadruped_bones(
+                species,
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+                0.0,
+                0.5,
+                0.0,
+                skel,
+            );
+            let walk_b = compute_quadruped_bones(
+                species,
+                3.0 * std::f32::consts::FRAC_PI_2,
+                1.0,
+                0.0,
+                0.5,
+                0.0,
+                skel,
+            );
+
+            for mats in [&idle, &graze, &walk_a, &walk_b] {
+                for m in mats {
+                    assert!(m.is_finite(), "{species:?} bone matrix must be finite");
+                }
+            }
+
+            // Grazing lowers snout substantially toward pasture grass while front hoof stays planted
+            let idle_snout_y = idle[i_head].transform_point3(snout_bind).y;
+            let graze_snout_y = graze[i_head].transform_point3(snout_bind).y;
+            assert!(
+                graze_snout_y < idle_snout_y - min_graze_drop,
+                "{species:?} grazing must lower snout toward grass (idle={idle_snout_y:.3}, graze={graze_snout_y:.3})"
+            );
+            let graze_hoof_y = graze[i_fr_l].transform_point3(fr_hoof_bind).y;
+            assert!(
+                graze_hoof_y.abs() < 0.06,
+                "{species:?} front hoof must remain planted near ground while grazing, got y={graze_hoof_y:.3}"
+            );
+
+            // Walking swings front-right and back-left legs smoothly through opposite Z excursions
+            let fr_a_z = walk_a[i_fr_l].transform_point3(fr_hoof_bind).z;
+            let fr_b_z = walk_b[i_fr_l].transform_point3(fr_hoof_bind).z;
+            let bl_a_z = walk_a[i_bl_l].transform_point3(bl_hoof_bind).z;
+            let bl_b_z = walk_b[i_bl_l].transform_point3(bl_hoof_bind).z;
+            assert!(
+                (fr_a_z - fr_b_z).abs() > 0.04,
+                "{species:?} walking must swing front-right leg along Z (a={fr_a_z:.3}, b={fr_b_z:.3})"
+            );
+            assert!(
+                (bl_a_z - bl_b_z).abs() > 0.01,
+                "{species:?} walking must swing back-left leg along Z (a={bl_a_z:.3}, b={bl_b_z:.3})"
+            );
+        }
     }
 
     #[test]

@@ -487,12 +487,13 @@ mod tests {
         let hero_s = campo_sp.sample(campo_sp.hero_start_dist_m);
         let cam_pos = hero_s.pos - hero_s.tangent * 4.5 + Vec3::Y * 2.0;
         let mut draw_parts = Vec::new();
+        let empty_skeletons = std::collections::HashMap::new();
         crate::world::riders::build_animal_draw_parts(
             BiomeId::RollingRuralGravel,
             &campo_sp,
             &animals,
             cam_pos,
-            None,
+            &empty_skeletons,
             &mut draw_parts,
         );
         assert!(
