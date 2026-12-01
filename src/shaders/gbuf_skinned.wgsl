@@ -52,58 +52,62 @@ fn eval_maillot_pattern(
     secondary: vec3<f32>,
     accent: vec3<f32>,
 ) -> vec3<f32> {
+    // glTF exports UV.y with top-left origin (v_gltf = 1.0 - v_blender); flip so v=0 is waist/hem and v=1 is collar
     let u = uv.x;
-    let v = uv.y;
+    let v = 1.0 - uv.y;
     let fwu = fw_uv.x;
     let fwv = fw_uv.y;
     var col = primary;
 
     if (pattern_id == 1u) {
-        // Breton Stripes: crisp horizontal bands with upper yoke & hem accent trim
+        // Breton Stripes: crisp horizontal bands with clean shoulder yoke & accent trim
         let freq = 34.5575; // ~5.5 horizontal cycles over v in [0, 1]
-        let wave = sin((v - 0.08) * freq);
+        let wave = sin((v - 0.06) * freq);
         let w = max(fwv * freq, 0.04);
-        let stripe_m = smoothstep(-w, w, wave) * aa_band_w(v, 0.075, 0.815, fwv);
+        let stripe_m = smoothstep(-w, w, wave) * aa_band_w(v, 0.060, 0.785, fwv);
         col = mix(col, secondary, stripe_m);
-        let trim_m = max(aa_band_w(v, 0.815, 0.860, fwv), 1.0 - aa_step_w(0.075, v, fwv));
+        let trim_m = max(aa_band_w(v, 0.785, 0.825, fwv), 1.0 - aa_step_w(0.055, v, fwv));
         col = mix(col, accent, trim_m);
     } else if (pattern_id == 2u) {
-        // Champion Sash: bold diagonal sash across chest & back with twin accent borders
+        // Champion Sash: bold diagonal sash across chest & back with twin accent borders + crisp collar rim
         let diag = (u - 0.5) * 0.82 - (v - 0.50);
         let fw_d = length(vec2<f32>(0.82 * fwu, fwv));
         let ad = abs(diag);
         let sash_m = 1.0 - aa_step_w(0.115, ad, fw_d);
         let border_m = aa_band_w(ad, 0.115, 0.150, fw_d);
-        let collar_m = aa_step_w(0.915, v, fwv);
+        let collar_m = aa_step_w(0.935, v, fwv);
         col = mix(col, secondary, sash_m);
         col = mix(col, accent, max(border_m, collar_m));
     } else if (pattern_id == 3u) {
         // Alpine Chevron: crisp V-chevron pointing downward across chest & back
         let cx = abs(u - 0.5);
-        let chev = v - 0.44 - cx * 0.62;
-        let fw_c = length(vec2<f32>(0.62 * fwu, fwv));
+        let chev = v - 0.42 - cx * 0.58;
+        let fw_c = length(vec2<f32>(0.58 * fwu, fwv));
         let main_m = aa_band_w(chev, -0.105, 0.085, fw_c);
         let trim_hi = aa_band_w(chev, 0.105, 0.145, fw_c);
         let trim_lo = aa_band_w(chev, -0.155, -0.118, fw_c);
         col = mix(col, secondary, main_m);
         col = mix(col, accent, max(trim_hi, trim_lo));
     } else if (pattern_id == 4u) {
-        // Polka Dots: classic King-of-the-Mountains staggered dot lattice + accent collar/hem trim
+        // Polka Dots: classic King-of-the-Mountains staggered dot lattice + sleek collar/hem trim
         let p = vec2<f32>(u * 6.5, v * 6.5);
         let fw_p = max(length(fw_uv * 6.5), 0.015);
         let da = length(fract(p) - vec2<f32>(0.5, 0.5));
         let db = length(fract(p + vec2<f32>(0.5, 0.5)) - vec2<f32>(0.5, 0.5));
         let d = min(da, db);
-        let dot_m = (1.0 - smoothstep(0.21 - fw_p, 0.21 + fw_p, d)) * aa_band_w(v, 0.075, 0.905, fwv);
+        let torso_u = aa_band_w(u, 0.03, 0.97, fwu);
+        let dot_m = (1.0 - smoothstep(0.21 - fw_p, 0.21 + fw_p, d))
+            * aa_band_w(v, 0.055, 0.935, fwv)
+            * torso_u;
         col = mix(col, secondary, dot_m);
-        let trim_m = max(aa_step_w(0.905, v, fwv), 1.0 - aa_step_w(0.075, v, fwv));
+        let trim_m = max(aa_step_w(0.935, v, fwv), 1.0 - aa_step_w(0.055, v, fwv));
         col = mix(col, accent, trim_m);
     } else if (pattern_id == 5u) {
-        // Vertical Race: bold center racing stripe flanked by twin accent pinstripes
+        // Vertical Race: bold center racing stripe flanked by twin accent pinstripes + crisp collar rim
         let cx = abs(u - 0.5);
         let center_m = 1.0 - aa_step_w(0.105, cx, fwu);
         let pin_m = aa_band_w(cx, 0.125, 0.162, fwu);
-        let collar_m = aa_step_w(0.915, v, fwv);
+        let collar_m = aa_step_w(0.935, v, fwv);
         col = mix(col, secondary, center_m);
         col = mix(col, accent, max(pin_m, collar_m));
     }
