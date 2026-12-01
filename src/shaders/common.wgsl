@@ -23,7 +23,9 @@ struct ObjectData {
     model: mat4x4<f32>,
     normal_mat: mat4x4<f32>,
     tint: vec4<f32>,
-    obj_info: vec4<f32>, // x = object_id/255, y = outline_weight, z = crease_sens, w = use_vertex_meta
+    obj_info: vec4<f32>,   // x = object_id/255, y = outline_weight, z = crease_sens, w = use_vertex_meta
+    aux_color1: vec4<f32>, // rgb = secondary jersey color, a = jersey pattern_id (0 = classic, 1..5 = procedural)
+    aux_color2: vec4<f32>, // rgb = accent jersey color, a = reserved
 };
 
 struct VertexInput {

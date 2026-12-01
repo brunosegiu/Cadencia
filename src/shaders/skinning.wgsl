@@ -402,6 +402,17 @@ fn animate_upper_body(local_pos: vec3<f32>, anim_phase: f32) -> vec3<f32> {
     );
 }
 
+fn tier_thickness_m(tier: u32) -> f32 {
+    if (tier == 3u) {
+        return 0.024;
+    } else if (tier == 2u) {
+        return 0.015;
+    } else if (tier == 1u) {
+        return 0.009;
+    }
+    return 0.0;
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn cs_skin_vertices(@builtin(global_invocation_id) gid: vec3<u32>) {
     let vid = gid.x;
@@ -429,6 +440,39 @@ fn cs_skin_vertices(@builtin(global_invocation_id) gid: vec3<u32>) {
         let w_raw = unpack4x8unorm(sw.weights);
         let w_sum = max(w_raw.x + w_raw.y + w_raw.z + w_raw.w, 1e-5);
         let wn = w_raw / w_sum;
+
+        // Apply bone-tiered body build thickness BEFORE DQS in bind-pose local space.
+        // Tier 0 bones (Head, Hands, Feet) stay at 0.0m and smoothly taper nearby vertices
+        // so hands remain locked to brake hoods, feet stay on pedals, and helmets never clip.
+        let build = clamp(job.skin_pose_r.x, -1.0, 1.0);
+        let tier_mask = bitcast<u32>(job.skin_pose_r.y);
+        if (abs(build) > 0.0005 && tier_mask != 0u) {
+            let t0 = select(0u, (tier_mask >> (j0 * 2u)) & 3u, j0 < 16u);
+            let t1 = select(0u, (tier_mask >> (j1 * 2u)) & 3u, j1 < 16u);
+            let t2 = select(0u, (tier_mask >> (j2 * 2u)) & 3u, j2 < 16u);
+            let t3 = select(0u, (tier_mask >> (j3 * 2u)) & 3u, j3 < 16u);
+
+            let m0 = tier_thickness_m(t0);
+            let m1 = tier_thickness_m(t1);
+            let m2 = tier_thickness_m(t2);
+            let m3 = tier_thickness_m(t3);
+
+            let tier0_w = select(0.0, wn.x, t0 == 0u)
+                        + select(0.0, wn.y, t1 == 0u)
+                        + select(0.0, wn.z, t2 == 0u)
+                        + select(0.0, wn.w, t3 == 0u);
+            let anchor_fade = 1.0 - smoothstep(0.05, 0.55, tier0_w);
+
+            let weight_m = (m0 * wn.x + m1 * wn.y + m2 * wn.z + m3 * wn.w) * anchor_fade;
+            let tier3_w = (select(0.0, wn.x, t0 == 3u)
+                         + select(0.0, wn.y, t1 == 3u)
+                         + select(0.0, wn.z, t2 == 3u)
+                         + select(0.0, wn.w, t3 == 3u)) * anchor_fade;
+
+            let disp_scale = select(build, build * 0.72, build < 0.0);
+            local_pos += local_nrm * (disp_scale * weight_m);
+            local_pos.x += local_pos.x * (disp_scale * 0.12 * tier3_w);
+        }
 
         let b = job.bone_offset;
         let dq0 = mat4_to_dual_quat(bone_mats[b + j0]);

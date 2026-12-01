@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::assets::{f32_to_f16, AssetBank, MaterialRole, ModelId, SceneVertex, SkeletonInfo, SkinWeightVertex};
+use crate::customization::BodyType;
 use crate::world::riders::{
     build_animal_draw_parts, build_rider_draw_parts, AiRider, DynamicAnimal, RiderPartDraw,
     RiderPoseMode, RiderProfile, BIKE_COMPUTER_SCREEN_CORNERS, MAX_CYCLIST_BONES,
@@ -130,6 +131,7 @@ pub fn halton_2_3_jitter_px(frame_index: u32) -> [f32; 2] {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraMode {
     MainMenu,
+    GearEditor,
     Chase,
     Close,
     Wide,
@@ -145,6 +147,7 @@ impl CameraMode {
     pub fn name(self) -> &'static str {
         match self {
             CameraMode::MainMenu => "Main Menu",
+            CameraMode::GearEditor => "Gear Editor",
             CameraMode::Chase => "Chase",
             CameraMode::Close => "Close",
             CameraMode::Wide => "Wide",
@@ -159,7 +162,7 @@ impl CameraMode {
 
     pub fn next(self) -> Self {
         match self {
-            CameraMode::MainMenu | CameraMode::Chase => CameraMode::Close,
+            CameraMode::MainMenu | CameraMode::GearEditor | CameraMode::Chase => CameraMode::Close,
             CameraMode::Close => CameraMode::Wide,
             CameraMode::Wide => CameraMode::Side,
             CameraMode::Side => CameraMode::TurnaroundBack34,
@@ -209,6 +212,8 @@ pub struct ObjectData {
     pub normal_mat: [[f32; 4]; 4],
     pub tint: [f32; 4],
     pub meta: [f32; 4],
+    pub aux_color1: [f32; 4],
+    pub aux_color2: [f32; 4],
 }
 
 #[repr(C)]
@@ -330,7 +335,7 @@ pub struct DrawIndexedIndirectCmd {
     pub first_instance: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<ObjectData>() == 160);
+const _: () = assert!(std::mem::size_of::<ObjectData>() == 192);
 const _: () = assert!(std::mem::size_of::<GpuDrawDesc>() == 112);
 const _: () = assert!(std::mem::size_of::<GpuDrawDesc>() % 16 == 0);
 const _: () = assert!(std::mem::size_of::<DrawIndexedIndirectCmd>() == 20);
@@ -497,6 +502,8 @@ pub struct LigneClaireRenderer {
     skin_weights_buf: wgpu::Buffer,
     skin_bones_buf: wgpu::Buffer,
     cyclist_skeleton: Option<SkeletonInfo>,
+    male_skeleton: Option<SkeletonInfo>,
+    female_skeleton: Option<SkeletonInfo>,
     skin_params_buf: wgpu::Buffer,
     skin_jobs_buf: wgpu::Buffer,
     skin_bgl: wgpu::BindGroupLayout,
@@ -587,6 +594,16 @@ impl LigneClaireRenderer {
             .models
             .get(&ModelId::RiderTorso)
             .and_then(|m| m.skeleton.clone());
+        let male_skeleton = assets
+            .models
+            .get(&ModelId::RiderBodyMale)
+            .and_then(|m| m.skeleton.clone())
+            .or_else(|| cyclist_skeleton.clone());
+        let female_skeleton = assets
+            .models
+            .get(&ModelId::RiderBodyFemale)
+            .and_then(|m| m.skeleton.clone())
+            .or_else(|| cyclist_skeleton.clone());
 
         for (&id, model) in &assets.models {
             let mut m_min = Vec3::splat(f32::MAX);
@@ -1510,6 +1527,8 @@ impl LigneClaireRenderer {
             skin_weights_buf,
             skin_bones_buf,
             cyclist_skeleton,
+            male_skeleton,
+            female_skeleton,
             skin_params_buf,
             skin_jobs_buf,
             skin_bgl,
@@ -2270,6 +2289,16 @@ impl LigneClaireRenderer {
         );
     }
 
+    fn skeleton_for_body(&self, body_type: BodyType) -> Option<&SkeletonInfo> {
+        match body_type {
+            BodyType::Male => self.male_skeleton.as_ref().or(self.cyclist_skeleton.as_ref()),
+            BodyType::Female => self
+                .female_skeleton
+                .as_ref()
+                .or(self.cyclist_skeleton.as_ref()),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn push_object_data(
         &mut self,
@@ -2277,6 +2306,8 @@ impl LigneClaireRenderer {
         idx: usize,
         model: Mat4,
         tint: [f32; 4],
+        aux_color1: [f32; 4],
+        aux_color2: [f32; 4],
         object_id: u32,
         outline_weight: f32,
         crease_sensitivity: f32,
@@ -2310,6 +2341,8 @@ impl LigneClaireRenderer {
                 crease_sensitivity,
                 if use_vertex_meta { 1.0 } else { 0.0 },
             ],
+            aux_color1,
+            aux_color2,
         };
     }
 
@@ -2333,6 +2366,7 @@ impl LigneClaireRenderer {
         ai_riders: &[AiRider],
         animals: &[DynamicAnimal],
         camera_mode: CameraMode,
+        gear_preview_yaw: f32,
         graphics: &GraphicsSettings,
         time_s: f32,
         egui_jobs: Option<(&[egui::epaint::ClippedPrimitive], &egui_wgpu::ScreenDescriptor)>,
@@ -2340,7 +2374,9 @@ impl LigneClaireRenderer {
         self.resize(device, target_width, target_height);
 
         let is_menu = camera_mode == CameraMode::MainMenu;
-        let eff_player_lat_m = if is_menu {
+        let is_gear = camera_mode == CameraMode::GearEditor;
+        let is_stationary_showcase = is_menu || is_gear;
+        let eff_player_lat_m = if is_stationary_showcase {
             match biome {
                 BiomeId::CoastalPromenade => 2.15,
                 BiomeId::MountainClimb => 0.72,
@@ -2361,6 +2397,12 @@ impl LigneClaireRenderer {
                 player_pos - forward * 4.55 - right * 0.42 + up * 1.62,
                 player_pos + forward * 19.5 - right * 0.48 + up * 1.46,
                 47.0_f32,
+            ),
+            CameraMode::GearEditor => (
+                // Close 3/4 showcase framing cyclist + bike cleanly on the right ~60% of the viewport
+                player_pos - forward * 3.35 - right * 0.56 + up * 1.24,
+                player_pos - right * 0.56 + up * 0.88,
+                40.0_f32,
             ),
             CameraMode::Chase => (
                 player_pos - forward * 4.45 + up * 1.94 + right * 0.02,
@@ -2483,7 +2525,7 @@ impl LigneClaireRenderer {
         let sun_dir = geo.hero_sun_dir;
         let shadow_sun_dir = Vec3::new(sun_dir.x, sun_dir.y.max(0.46), sun_dir.z).normalize();
         let view_fwd = (cam_target - cam_pos).normalize_or_zero();
-        let csm_centers: [Vec3; NUM_SHADOW_CASCADES] = if is_menu {
+        let csm_centers: [Vec3; NUM_SHADOW_CASCADES] = if is_stationary_showcase {
             [
                 player_pos + forward * 1.5,
                 player_pos + forward * 24.0,
@@ -2643,16 +2685,18 @@ impl LigneClaireRenderer {
         let mut skinned_vert_cursor = self.world_offsets.skinned_base_vertex;
 
         // 1. Fixed static world ObjectData slots (0..5 shared across the entire static world)
-        self.push_object_data(device, 0, Mat4::IDENTITY, [1.0; 4], 1, 0.35, 0.0, false); // Road
-        self.push_object_data(device, 1, Mat4::IDENTITY, [1.0; 4], 2, 0.68, 0.0, false); // Terrain
-        self.push_object_data(device, 2, Mat4::IDENTITY, [1.0; 4], 3, 0.55, 0.0, false); // Wire
-        self.push_object_data(device, 3, Mat4::IDENTITY, [1.0; 4], 0, 0.0, 0.0, true);   // Baked prop tiers
-        self.push_object_data(device, 4, Mat4::IDENTITY, [1.0; 4], 4, 0.0, 0.0, false);  // Water
+        self.push_object_data(device, 0, Mat4::IDENTITY, [1.0; 4], [0.0; 4], [0.0; 4], 1, 0.35, 0.0, false); // Road
+        self.push_object_data(device, 1, Mat4::IDENTITY, [1.0; 4], [0.0; 4], [0.0; 4], 2, 0.68, 0.0, false); // Terrain
+        self.push_object_data(device, 2, Mat4::IDENTITY, [1.0; 4], [0.0; 4], [0.0; 4], 3, 0.55, 0.0, false); // Wire
+        self.push_object_data(device, 3, Mat4::IDENTITY, [1.0; 4], [0.0; 4], [0.0; 4], 0, 0.0, 0.0, true);   // Baked prop tiers
+        self.push_object_data(device, 4, Mat4::IDENTITY, [1.0; 4], [0.0; 4], [0.0; 4], 4, 0.0, 0.0, false);  // Water
         let mut obj_count = 5usize;
 
         // 2. Enqueue dynamic Riders & Compute-Skinned Quadruped Animals (pre-skinned via Compute Shader before rendering!)
         let mut rider_parts: Vec<RiderPartDraw> = Vec::with_capacity(192);
-        let player_pose = if is_menu {
+        let player_pose = if is_gear {
+            RiderPoseMode::GearPreview(gear_preview_yaw)
+        } else if is_menu {
             RiderPoseMode::MenuStopped
         } else {
             RiderPoseMode::Pedaling
@@ -2669,7 +2713,7 @@ impl LigneClaireRenderer {
             player_pose,
             player_profile,
             230,
-            self.cyclist_skeleton.as_ref(),
+            self.skeleton_for_body(player_profile.body_type),
             &mut rider_parts,
         );
         self.head_unit_screen_uv = if camera_mode == CameraMode::ChestPov {
@@ -2680,7 +2724,7 @@ impl LigneClaireRenderer {
         } else {
             None
         };
-        if !is_menu {
+        if !is_stationary_showcase {
             for (ai_idx, ai) in ai_riders.iter().enumerate() {
                 let s = spline.sample(ai.distance_m);
                 if s.pos.distance(cam_pos) < 180.0 {
@@ -2697,7 +2741,7 @@ impl LigneClaireRenderer {
                         RiderPoseMode::Pedaling,
                         &ai.profile,
                         base_id,
-                        self.cyclist_skeleton.as_ref(),
+                        self.skeleton_for_body(ai.profile.body_type),
                         &mut rider_parts,
                     );
                 }
@@ -2717,8 +2761,17 @@ impl LigneClaireRenderer {
                 continue;
             };
             let (outline_w, crease_s) = match rp.model {
-                ModelId::BikeWheel => (0.72, 0.0),
-                ModelId::BikeFrame | ModelId::BikeCrank | ModelId::BikeComputer | ModelId::BikeBottleCage => (0.86, 0.0),
+                ModelId::BikeWheel
+                | ModelId::BikeWheelAero
+                | ModelId::BikeWheelTriSpoke
+                | ModelId::BikeWheelGravel => (0.72, 0.0),
+                ModelId::BikeFrame
+                | ModelId::BikeFrameAero
+                | ModelId::BikeFrameGravel
+                | ModelId::BikeFrameVintage
+                | ModelId::BikeCrank
+                | ModelId::BikeComputer
+                | ModelId::BikeBottleCage => (0.86, 0.0),
                 _ => (0.92, 0.0),
             };
             let is_skinned = rp.skin_pose_r[3] > 0.5;
@@ -2749,6 +2802,12 @@ impl LigneClaireRenderer {
                 0
             };
 
+            let is_cyclist_body = matches!(
+                rp.model,
+                ModelId::RiderTorso | ModelId::RiderBodyMale | ModelId::RiderBodyFemale
+            );
+            let pattern_id = rp.jersey_design.pattern_id();
+
             let sec_count = gpu_model.lod_sections(chosen_lod).len();
             for sec_idx in 0..sec_count {
                 if static_cmd_base + rider_draw_descs.len() >= MAX_INDIRECT_COMMANDS {
@@ -2763,26 +2822,56 @@ impl LigneClaireRenderer {
                 {
                     continue;
                 }
-                let tint = match ms.role {
-                    MaterialRole::BikeFrame => rp.frame_color,
-                    MaterialRole::JerseyPrimary => rp.jersey_primary,
-                    MaterialRole::JerseySecondary => rp.jersey_secondary,
-                    MaterialRole::JerseyAccent => rp.jersey_accent,
-                    MaterialRole::Helmet => rp.helmet_color,
-                    MaterialRole::HelmetAccent => rp.helmet_accent,
-                    MaterialRole::Shorts => rp.shorts_color.unwrap_or(ms.base_color),
-                    MaterialRole::Skin => rp.skin_color.unwrap_or(ms.base_color),
-                    MaterialRole::Hair => rp.hair_color.unwrap_or(ms.base_color),
-                    MaterialRole::ShoeMain => rp.shoe_main_color.unwrap_or(ms.base_color),
-                    MaterialRole::ShoeAccent => rp.shoe_accent_color.unwrap_or(ms.base_color),
-                    _ => [1.0, 1.0, 1.0, 1.0],
-                };
+                let is_jersey_role = matches!(
+                    ms.role,
+                    MaterialRole::JerseyPrimary
+                        | MaterialRole::JerseySecondary
+                        | MaterialRole::JerseyAccent
+                );
+                let (tint, aux_color1, aux_color2) =
+                    if is_cyclist_body && is_jersey_role && pattern_id > 0 {
+                        (
+                            rp.jersey_primary,
+                            [
+                                rp.jersey_secondary[0],
+                                rp.jersey_secondary[1],
+                                rp.jersey_secondary[2],
+                                pattern_id as f32,
+                            ],
+                            [
+                                rp.jersey_accent[0],
+                                rp.jersey_accent[1],
+                                rp.jersey_accent[2],
+                                1.0,
+                            ],
+                        )
+                    } else {
+                        let t = match ms.role {
+                            MaterialRole::BikeFrame => rp.frame_color,
+                            MaterialRole::JerseyPrimary => rp.jersey_primary,
+                            MaterialRole::JerseySecondary => rp.jersey_secondary,
+                            MaterialRole::JerseyAccent => rp.jersey_accent,
+                            MaterialRole::Helmet => rp.helmet_color,
+                            MaterialRole::HelmetAccent => rp.helmet_accent,
+                            MaterialRole::Shorts => rp.shorts_color.unwrap_or(ms.base_color),
+                            MaterialRole::Skin => rp.skin_color.unwrap_or(ms.base_color),
+                            MaterialRole::Hair => rp.hair_color.unwrap_or(ms.base_color),
+                            MaterialRole::ShoeMain => rp.shoe_main_color.unwrap_or(ms.base_color),
+                            MaterialRole::ShoeAccent => {
+                                rp.shoe_accent_color.unwrap_or(ms.base_color)
+                            }
+                            _ => [1.0, 1.0, 1.0, 1.0],
+                        };
+                        (t, [0.0; 4], [0.0; 4])
+                    };
                 let obj_idx = obj_count as u32;
                 self.push_object_data(
                     device,
                     obj_count,
                     rp.transform,
                     tint,
+                    aux_color1,
+                    aux_color2,
                     rp.object_id,
                     outline_w,
                     crease_s,
@@ -3296,7 +3385,7 @@ mod tests {
 
     #[test]
     fn gpu_struct_sizes_match_wgsl_layout() {
-        assert_eq!(std::mem::size_of::<ObjectData>(), 160);
+        assert_eq!(std::mem::size_of::<ObjectData>(), 192);
         assert_eq!(std::mem::size_of::<GpuDrawDesc>(), 112);
         assert_eq!(std::mem::size_of::<GpuDrawDesc>() % 16, 0);
         assert_eq!(std::mem::size_of::<DrawIndexedIndirectCmd>(), 20);

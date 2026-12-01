@@ -151,12 +151,24 @@ impl SceneVertex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelId {
     BikeFrame,
+    BikeFrameAero,
+    BikeFrameGravel,
+    BikeFrameVintage,
     BikeWheel,
+    BikeWheelAero,
+    BikeWheelTriSpoke,
+    BikeWheelGravel,
     BikeCrank,
     BikeComputer,
     BikeBottleCage,
     RiderTorso,
+    RiderBodyMale,
+    RiderBodyFemale,
     RiderHeadHelmet,
+    HeadgearAeroHelmet,
+    HeadgearClassicHelmet,
+    HeadgearCyclingCap,
+    HeadgearTtHelmet,
     RiderBackpack,
     RiderThigh,
     RiderCalfShoe,
@@ -437,15 +449,17 @@ fn load_glb(id: ModelId, bytes: &[u8]) -> LoadedModel {
                     | MaterialRole::JerseyAccent
                     | MaterialRole::Helmet
                     | MaterialRole::HelmetAccent
-            ) || (id == ModelId::RiderTorso
-                && matches!(
-                    role,
-                    MaterialRole::Shorts
-                        | MaterialRole::Skin
-                        | MaterialRole::Hair
-                        | MaterialRole::ShoeMain
-                        | MaterialRole::ShoeAccent
-                ));
+            ) || (matches!(
+                id,
+                ModelId::RiderTorso | ModelId::RiderBodyMale | ModelId::RiderBodyFemale
+            ) && matches!(
+                role,
+                MaterialRole::Shorts
+                    | MaterialRole::Skin
+                    | MaterialRole::Hair
+                    | MaterialRole::ShoeMain
+                    | MaterialRole::ShoeAccent
+            ));
             let vert_color = if tintable_white { [1.0, 1.0, 1.0, 1.0] } else { color };
 
             let mut vertices = Vec::with_capacity(positions.len());
@@ -651,12 +665,36 @@ impl AssetBank {
         let mut models = HashMap::new();
         let entries: &[(ModelId, &[u8])] = &[
             (ModelId::BikeFrame, include_bytes!("../assets/models/bike_frame.glb")),
+            // TODO(merge-assets): switch to ../assets/models/bike_frame_aero.glb
+            (ModelId::BikeFrameAero, include_bytes!("../assets/models/bike_frame.glb")),
+            // TODO(merge-assets): switch to ../assets/models/bike_frame_gravel.glb
+            (ModelId::BikeFrameGravel, include_bytes!("../assets/models/bike_frame.glb")),
+            // TODO(merge-assets): switch to ../assets/models/bike_frame_vintage.glb
+            (ModelId::BikeFrameVintage, include_bytes!("../assets/models/bike_frame.glb")),
             (ModelId::BikeWheel, include_bytes!("../assets/models/bike_wheel.glb")),
+            // TODO(merge-assets): switch to ../assets/models/bike_wheel_aero.glb
+            (ModelId::BikeWheelAero, include_bytes!("../assets/models/bike_wheel.glb")),
+            // TODO(merge-assets): switch to ../assets/models/bike_wheel_trispoke.glb
+            (ModelId::BikeWheelTriSpoke, include_bytes!("../assets/models/bike_wheel.glb")),
+            // TODO(merge-assets): switch to ../assets/models/bike_wheel_gravel.glb
+            (ModelId::BikeWheelGravel, include_bytes!("../assets/models/bike_wheel.glb")),
             (ModelId::BikeCrank, include_bytes!("../assets/models/bike_crank.glb")),
             (ModelId::BikeComputer, include_bytes!("../assets/models/bike_computer.glb")), // Unbranded GPS head unit on an out-front stem mount
             (ModelId::BikeBottleCage, include_bytes!("../assets/models/bike_bottle_cage.glb")), // Down-tube bottle (jersey-tinted) + cage, authored in bike space
             (ModelId::RiderTorso, include_bytes!("../assets/models/rider_torso.glb")), // Manifold seated cyclist: aligned neck, flat athletic back, balanced glutes, sculpted wrists & UV leg weights
+            // TODO(merge-assets): switch to ../assets/models/rider_body_male.glb
+            (ModelId::RiderBodyMale, include_bytes!("../assets/models/rider_torso.glb")),
+            // TODO(merge-assets): switch to ../assets/models/rider_body_female.glb
+            (ModelId::RiderBodyFemale, include_bytes!("../assets/models/rider_torso.glb")),
             (ModelId::RiderHeadHelmet, include_bytes!("../assets/models/rider_head_helmet.glb")), // Sculpted chin & recessed skull-base neck socket
+            // TODO(merge-assets): switch to ../assets/models/headgear_aero_helmet.glb
+            (ModelId::HeadgearAeroHelmet, include_bytes!("../assets/models/rider_head_helmet.glb")),
+            // TODO(merge-assets): switch to ../assets/models/headgear_classic_helmet.glb
+            (ModelId::HeadgearClassicHelmet, include_bytes!("../assets/models/rider_head_helmet.glb")),
+            // TODO(merge-assets): switch to ../assets/models/headgear_cycling_cap.glb
+            (ModelId::HeadgearCyclingCap, include_bytes!("../assets/models/rider_head_helmet.glb")),
+            // TODO(merge-assets): switch to ../assets/models/headgear_tt_helmet.glb
+            (ModelId::HeadgearTtHelmet, include_bytes!("../assets/models/rider_head_helmet.glb")),
             (ModelId::RiderBackpack, include_bytes!("../assets/models/rider_backpack.glb")),
             (ModelId::RiderThigh, include_bytes!("../assets/models/rider_thigh.glb")),
             (ModelId::RiderCalfShoe, include_bytes!("../assets/models/rider_calf_shoe.glb")),

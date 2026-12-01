@@ -1,6 +1,10 @@
 use glam::{Mat4, Quat, Vec3};
 
 use crate::assets::{ModelId, SkeletonInfo};
+use crate::customization::{
+    rgba_to_rgb_u8, BikeFrameStyle, BodyType, HeadgearStyle, JerseyDesign, WheelStyle,
+    HAIR_SWATCHES, SHORTS_SWATCHES, SKIN_SWATCHES,
+};
 use crate::world::terrain::terrain_offset_y;
 use crate::world::{BiomeId, RouteSpline};
 
@@ -36,6 +40,15 @@ pub struct RiderProfile {
     pub avatar_hair: [u8; 3],
     pub avatar_shirt: [u8; 3],
     pub is_player: bool,
+    pub body_type: BodyType,
+    pub body_build: f32,
+    pub frame_style: BikeFrameStyle,
+    pub wheel_style: WheelStyle,
+    pub jersey_design: JerseyDesign,
+    pub headgear_style: HeadgearStyle,
+    pub shorts_color: [f32; 4],
+    pub skin_color: [f32; 4],
+    pub hair_color: [f32; 4],
 }
 
 #[derive(Debug, Clone)]
@@ -57,10 +70,11 @@ pub struct AiRider {
     pub lean_angle_rad: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RiderPoseMode {
     Pedaling,
     MenuStopped,
+    GearPreview(f32),
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +84,7 @@ pub struct RiderPartDraw {
     pub jersey_primary: [f32; 4],
     pub jersey_secondary: [f32; 4],
     pub jersey_accent: [f32; 4],
+    pub jersey_design: JerseyDesign,
     pub helmet_color: [f32; 4],
     pub helmet_accent: [f32; 4],
     pub frame_color: [f32; 4],
@@ -86,6 +101,8 @@ pub struct RiderPartDraw {
 }
 
 pub fn default_player_profile() -> RiderProfile {
+    let skin = SKIN_SWATCHES[1].rgba;
+    let hair = HAIR_SWATCHES[2].rgba;
     RiderProfile {
         name: "S. Miller",
         level: 12,
@@ -97,10 +114,19 @@ pub fn default_player_profile() -> RiderProfile {
         helmet_accent: [0.780, 0.310, 0.290, 1.0],    // dusty crimson aero rib stripes
         frame_color: [0.463, 0.525, 0.588, 1.0],      // classic slate-blue road frame
         has_backpack: false,
-        avatar_skin: [226, 178, 140],
-        avatar_hair: [156, 102, 62],
-        avatar_shirt: [72, 146, 206],
+        avatar_skin: rgba_to_rgb_u8(skin),
+        avatar_hair: rgba_to_rgb_u8(hair),
+        avatar_shirt: [79, 135, 186],
         is_player: true,
+        body_type: BodyType::Male,
+        body_build: 0.0,
+        frame_style: BikeFrameStyle::ClassicRoad,
+        wheel_style: WheelStyle::ClassicSpoked,
+        jersey_design: JerseyDesign::ClassicPanel,
+        headgear_style: HeadgearStyle::AeroHelmet,
+        shorts_color: SHORTS_SWATCHES[0].rgba,
+        skin_color: skin,
+        hair_color: hair,
     }
 }
 
@@ -362,33 +388,71 @@ pub fn spawn_ai_peloton(start_dist_m: f32, route_len_m: f32) -> Vec<AiRider> {
     specs
         .iter()
         .enumerate()
-        .map(|(i, s)| AiRider {
-            profile: RiderProfile {
-                name: s.0,
-                level: 10 + (i as u32 % 9),
-                w_per_kg: s.3,
-                jersey_primary: s.7,
-                jersey_secondary: s.8,
-                jersey_accent: s.8,
-                helmet_color: s.9,
-                helmet_accent: s.8,
-                frame_color: s.10,
-                has_backpack: false,
-                avatar_skin: s.11,
-                avatar_hair: s.12,
-                avatar_shirt: s.13,
-                is_player: false,
-            },
-            distance_m: (start_dist_m + s.1).rem_euclid(route_len_m),
-            lateral_m: s.2,
-            base_lateral_m: s.2,
-            speed_mps: (24.0 / 3.6) * (s.3 / 2.55),
-            direction: s.4,
-            group_id: s.5,
-            group_offset_m: s.6,
-            crank_angle_rad: -1.1 + (i as f32) * 1.45,
-            wheel_angle_rad: (i as f32) * 0.7,
-            lean_angle_rad: 0.0,
+        .map(|(i, s)| {
+            let body_type = if i % 2 == 0 {
+                BodyType::Male
+            } else {
+                BodyType::Female
+            };
+            let frame_style = BikeFrameStyle::ALL[i % BikeFrameStyle::ALL.len()];
+            let wheel_style = WheelStyle::ALL[i % WheelStyle::ALL.len()];
+            let jersey_design = JerseyDesign::ALL[i % JerseyDesign::ALL.len()];
+            let headgear_style = match i % 4 {
+                0 => HeadgearStyle::AeroHelmet,
+                1 => HeadgearStyle::ClassicHelmet,
+                2 => HeadgearStyle::CyclingCap,
+                _ => HeadgearStyle::AeroHelmet,
+            };
+            let skin_color = [
+                s.11[0] as f32 / 255.0,
+                s.11[1] as f32 / 255.0,
+                s.11[2] as f32 / 255.0,
+                1.0,
+            ];
+            let hair_color = [
+                s.12[0] as f32 / 255.0,
+                s.12[1] as f32 / 255.0,
+                s.12[2] as f32 / 255.0,
+                1.0,
+            ];
+            let shorts_color = SHORTS_SWATCHES[i % 2].rgba;
+            AiRider {
+                profile: RiderProfile {
+                    name: s.0,
+                    level: 10 + (i as u32 % 9),
+                    w_per_kg: s.3,
+                    jersey_primary: s.7,
+                    jersey_secondary: s.8,
+                    jersey_accent: s.8,
+                    helmet_color: s.9,
+                    helmet_accent: s.8,
+                    frame_color: s.10,
+                    has_backpack: false,
+                    avatar_skin: s.11,
+                    avatar_hair: s.12,
+                    avatar_shirt: s.13,
+                    is_player: false,
+                    body_type,
+                    body_build: 0.0,
+                    frame_style,
+                    wheel_style,
+                    jersey_design,
+                    headgear_style,
+                    shorts_color,
+                    skin_color,
+                    hair_color,
+                },
+                distance_m: (start_dist_m + s.1).rem_euclid(route_len_m),
+                lateral_m: s.2,
+                base_lateral_m: s.2,
+                speed_mps: (24.0 / 3.6) * (s.3 / 2.55),
+                direction: s.4,
+                group_id: s.5,
+                group_offset_m: s.6,
+                crank_angle_rad: -1.1 + (i as f32) * 1.45,
+                wheel_angle_rad: (i as f32) * 0.7,
+                lean_angle_rad: 0.0,
+            }
         })
         .collect()
 }
@@ -458,7 +522,56 @@ pub fn step_ai_peloton(
     }
 }
 
-/// Builds posed 3D draw parts for one cyclist (frame, 2 spinning wheels, spinning crank, torso, head, optional backpack, 2-bone IK thighs & calves).
+/// Packs a 2-bit-per-bone body-build thickness tier mask (for up to 16 cyclist bones)
+/// dynamically from `cyclist_skeleton` so the GPU skinning shader knows which bones expand
+/// with `body_build` and which stay fixed at 0mm (hands on brake hoods, feet on pedals, head for helmets):
+/// - Tier 0 (`0b00`, fixed 0mm): `Head`, `Hand_R`, `Hand_L`, `Foot_R`, `Foot_L`
+/// - Tier 1 (`0b01`, subtle):    `Neck`, `Forearm_R`, `Forearm_L`, `Calf_R`, `Calf_L`
+/// - Tier 2 (`0b10`, medium):    `UpperArm_R`, `UpperArm_L`, `Thigh_R`, `Thigh_L`
+/// - Tier 3 (`0b11`, full):      `Pelvis`, `Spine`
+pub fn pack_cyclist_bone_tier_mask(cyclist_skeleton: Option<&SkeletonInfo>) -> u32 {
+    let tier_for_name = |name: &str| -> u32 {
+        match name {
+            "Pelvis" | "Spine" => 3,
+            "UpperArm_R" | "UpperArm_L" | "Thigh_R" | "Thigh_L" => 2,
+            "Neck" | "Forearm_R" | "Forearm_L" | "Calf_R" | "Calf_L" => 1,
+            _ => 0, // Head, Hand_R, Hand_L, Foot_R, Foot_L
+        }
+    };
+    let mut mask = 0u32;
+    if let Some(skel) = cyclist_skeleton {
+        for (idx, name) in skel.bone_names.iter().enumerate().take(MAX_CYCLIST_BONES) {
+            let tier = tier_for_name(name) & 0b11;
+            mask |= tier << (idx * 2);
+        }
+    } else {
+        let fallback_names: [&str; MAX_CYCLIST_BONES] = [
+            "Pelvis",
+            "Spine",
+            "Neck",
+            "Head",
+            "UpperArm_L",
+            "Forearm_L",
+            "Hand_L",
+            "UpperArm_R",
+            "Forearm_R",
+            "Hand_R",
+            "Thigh_L",
+            "Calf_L",
+            "Foot_L",
+            "Thigh_R",
+            "Calf_R",
+            "Foot_R",
+        ];
+        for (idx, name) in fallback_names.iter().enumerate() {
+            let tier = tier_for_name(name) & 0b11;
+            mask |= tier << (idx * 2);
+        }
+    }
+    mask
+}
+
+/// Builds posed 3D draw parts for one cyclist (frame, 2 spinning wheels, spinning crank, torso, head/headgear, optional backpack, 2-bone IK thighs & calves).
 /// Note on glTF Y-up coordinate mapping from Blender (+Y forward, +Z up, +X right):
 /// In glTF / wgpu space: forward = -Z, up = +Y, right = +X!
 /// So a Blender point `(x, y, z)` becomes `(x, z, -y)` in local rider space.
@@ -502,6 +615,12 @@ pub fn build_rider_draw_parts(
             // while the left leg extends straight down to touch the pavement!
             -1.08_f32,
         ),
+        RiderPoseMode::GearPreview(preview_yaw_offset) => (
+            -2.40_f32 + preview_yaw_offset,
+            -0.085_f32,
+            0.0_f32,
+            -1.08_f32,
+        ),
     };
 
     let basis = Mat4::from_cols(
@@ -516,6 +635,7 @@ pub fn build_rider_draw_parts(
                        model: ModelId,
                        local: Mat4,
                        id_off: u32,
+                       hide_helmet: bool,
                        skin_pose_r: [f32; 4],
                        skin_pose_l: [f32; 4],
                        bone_matrices: Option<[Mat4; MAX_CYCLIST_BONES]>| {
@@ -525,15 +645,16 @@ pub fn build_rider_draw_parts(
             jersey_primary: profile.jersey_primary,
             jersey_secondary: profile.jersey_secondary,
             jersey_accent: profile.jersey_accent,
+            jersey_design: profile.jersey_design,
             helmet_color: profile.helmet_color,
             helmet_accent: profile.helmet_accent,
             frame_color: profile.frame_color,
-            shorts_color: None,
-            skin_color: None,
-            hair_color: None,
+            shorts_color: Some(profile.shorts_color),
+            skin_color: Some(profile.skin_color),
+            hair_color: Some(profile.hair_color),
             shoe_main_color: None,
             shoe_accent_color: None,
-            hide_helmet: false,
+            hide_helmet,
             object_id: base_object_id + id_off,
             skin_pose_r,
             skin_pose_l,
@@ -546,19 +667,31 @@ pub fn build_rider_draw_parts(
                         id_off: u32,
                         skin_pose_r: [f32; 4],
                         skin_pose_l: [f32; 4]| {
-        push_rigged(out, model, local, id_off, skin_pose_r, skin_pose_l, None);
+        push_rigged(out, model, local, id_off, false, skin_pose_r, skin_pose_l, None);
     };
     let push = |out: &mut Vec<RiderPartDraw>, model: ModelId, local: Mat4, id_off: u32| {
         push_skinned(out, model, local, id_off, [0.0; 4], [0.0; 4]);
     };
 
     // Frame & Crank share object_id base
-    push(out, ModelId::BikeFrame, Mat4::IDENTITY, 0);
+    let frame_model = match profile.frame_style {
+        BikeFrameStyle::ClassicRoad => ModelId::BikeFrame,
+        BikeFrameStyle::AeroCarbon => ModelId::BikeFrameAero,
+        BikeFrameStyle::GravelAdventure => ModelId::BikeFrameGravel,
+        BikeFrameStyle::VintageSteel => ModelId::BikeFrameVintage,
+    };
+    push(out, frame_model, Mat4::IDENTITY, 0);
 
     // Wheels share distinct id +1 (slight pneumatic tire contact-patch compression at y=0.333 anchors tire shadow flush!)
+    let wheel_model = match profile.wheel_style {
+        WheelStyle::ClassicSpoked => ModelId::BikeWheel,
+        WheelStyle::DeepAero => ModelId::BikeWheelAero,
+        WheelStyle::TriSpoke => ModelId::BikeWheelTriSpoke,
+        WheelStyle::GravelKnobby => ModelId::BikeWheelGravel,
+    };
     let wheel_rot = Mat4::from_rotation_x(-eff_wheel_rad);
-    push(out, ModelId::BikeWheel, Mat4::from_translation(Vec3::new(0.0, 0.333, 0.475)) * wheel_rot, 1);
-    push(out, ModelId::BikeWheel, Mat4::from_translation(Vec3::new(0.0, 0.333, -0.465)) * wheel_rot, 1);
+    push(out, wheel_model, Mat4::from_translation(Vec3::new(0.0, 0.333, 0.475)) * wheel_rot, 1);
+    push(out, wheel_model, Mat4::from_translation(Vec3::new(0.0, 0.333, -0.465)) * wheel_rot, 1);
 
     // Bottom bracket: Blender (0, -0.070, 0.275) -> wgpu (0, 0.275, 0.070)
     let crank_rot = Mat4::from_rotation_x(-eff_crank_rad);
@@ -572,7 +705,7 @@ pub fn build_rider_draw_parts(
     // Solve 2-bone analytical leg IK for RiderArmature skinning (l1 = 0.430 thigh, l2 = 0.405 knee-to-low-cut-ankle)
     let hip_y = match pose_mode {
         RiderPoseMode::Pedaling => 0.965_f32,
-        RiderPoseMode::MenuStopped => 0.885_f32,
+        RiderPoseMode::MenuStopped | RiderPoseMode::GearPreview(_) => 0.885_f32,
     };
     let hip_center = Vec3::new(0.0, hip_y, 0.235);
     let l1 = 0.430_f32;
@@ -624,7 +757,7 @@ pub fn build_rider_draw_parts(
     let ang_r = solve_leg_angles(1.0, 0.0);
     let ang_l = match pose_mode {
         RiderPoseMode::Pedaling => solve_leg_angles(-1.0, std::f32::consts::PI),
-        RiderPoseMode::MenuStopped => {
+        RiderPoseMode::MenuStopped | RiderPoseMode::GearPreview(_) => {
             // Left leg extended straight down past the bottom bracket with shoe planted flat on the ground!
             let hip_l = Vec3::new(-0.105, hip_y, 0.235);
             let ground_ankle_l = Vec3::new(-0.105, 0.073, 0.205);
@@ -636,11 +769,12 @@ pub fn build_rider_draw_parts(
     let rider_seed = (base_object_id as f32) * 0.37;
     let anim_phase = match pose_mode {
         RiderPoseMode::Pedaling => eff_crank_rad + time_s * 1.8 + rider_seed,
-        RiderPoseMode::MenuStopped => time_s * 1.15 + rider_seed,
+        RiderPoseMode::MenuStopped | RiderPoseMode::GearPreview(_) => time_s * 1.15 + rider_seed,
     };
     let motion_scale = match pose_mode {
         RiderPoseMode::Pedaling => 1.0_f32,
         RiderPoseMode::MenuStopped => 0.45_f32,
+        RiderPoseMode::GearPreview(_) => 0.20_f32,
     };
 
     // Compute 16-bone hierarchical skeletal skinning matrices for the SINGLE unified rigged cyclist mesh
@@ -768,23 +902,43 @@ pub fn build_rider_draw_parts(
     set_bone(&mut bone_mats, i_fa_l, m_fa_l);
     set_bone(&mut bone_mats, i_ha_l, Mat4::IDENTITY);
 
-    // SINGLE unified rigged cyclist mesh (mode = 8.0 = true 4-bone glTF skeletal skinning!)
+    // SINGLE unified rigged cyclist body mesh (mode = 8.0 = true 4-bone glTF skeletal skinning + body build!)
+    let body_model = match profile.body_type {
+        BodyType::Female => ModelId::RiderBodyFemale,
+        BodyType::Male => ModelId::RiderBodyMale,
+    };
+    let tier_mask = pack_cyclist_bone_tier_mask(cyclist_skeleton);
+    let body_build = profile.body_build.clamp(-1.0, 1.0);
     push_rigged(
         out,
-        ModelId::RiderTorso,
+        body_model,
         Mat4::from_translation(hip_center),
         2,
-        [ang_r[0], ang_r[1], ang_r[2], 8.0],
+        true,
+        [body_build, f32::from_bits(tier_mask), 0.0, 8.0],
         [ang_l[0], ang_l[1], ang_l[2], anim_phase],
         Some(bone_mats),
     );
+
+    // Selected headwear mounted rigidly onto the animated head bone (distinct id +3 for crisp Ligne Claire outline)
+    let headgear_model = match profile.headgear_style {
+        HeadgearStyle::AeroHelmet => Some(ModelId::HeadgearAeroHelmet),
+        HeadgearStyle::ClassicHelmet => Some(ModelId::HeadgearClassicHelmet),
+        HeadgearStyle::CyclingCap => Some(ModelId::HeadgearCyclingCap),
+        HeadgearStyle::TimeTrialHelmet => Some(ModelId::HeadgearTtHelmet),
+        HeadgearStyle::None => None,
+    };
+    if let Some(hg_model) = headgear_model {
+        push(out, hg_model, Mat4::from_translation(hip_center) * m_head, 3);
+    }
+
     if profile.has_backpack {
         // Backpack follows upper-body sway & breathing heave via skin_pose_r.w = 2.0
         push_skinned(
             out,
             ModelId::RiderBackpack,
             Mat4::from_translation(hip_center),
-            3,
+            4,
             [0.0, 0.0, 0.0, 2.0],
             [0.0, 0.0, 0.0, anim_phase],
         );
@@ -1767,6 +1921,7 @@ pub fn build_animal_draw_parts(
                 jersey_primary: pal.shirt_primary,
                 jersey_secondary: pal.shirt_secondary,
                 jersey_accent: pal.shirt_accent,
+                jersey_design: JerseyDesign::ClassicPanel,
                 helmet_color: [1.0; 4],
                 helmet_accent: [1.0; 4],
                 frame_color: [1.0; 4],
@@ -1800,6 +1955,7 @@ pub fn build_animal_draw_parts(
                     jersey_primary: [1.0; 4],
                     jersey_secondary: [1.0; 4],
                     jersey_accent: [1.0; 4],
+                    jersey_design: JerseyDesign::ClassicPanel,
                     helmet_color: [1.0; 4],
                     helmet_accent: [1.0; 4],
                     frame_color: [1.0; 4],
@@ -1828,6 +1984,7 @@ pub fn build_animal_draw_parts(
                     jersey_primary: [1.0; 4],
                     jersey_secondary: [1.0; 4],
                     jersey_accent: [1.0; 4],
+                    jersey_design: JerseyDesign::ClassicPanel,
                     helmet_color: [1.0; 4],
                     helmet_accent: [1.0; 4],
                     frame_color: [1.0; 4],
@@ -1871,6 +2028,7 @@ pub fn build_animal_draw_parts(
             jersey_primary: [1.0; 4],
             jersey_secondary: [1.0; 4],
             jersey_accent: [1.0; 4],
+            jersey_design: JerseyDesign::ClassicPanel,
             helmet_color: [1.0; 4],
             helmet_accent: [1.0; 4],
             frame_color: [1.0; 4],
@@ -1935,6 +2093,89 @@ mod tests {
             (sit_foot_y - 0.070).abs() < 0.03,
             "seated ankle height should rest shoe sole on sidewalk, got y={sit_foot_y}"
         );
+    }
+
+    #[test]
+    fn rider_customization_selects_models_headgear_and_tier_mask() {
+        let mask = pack_cyclist_bone_tier_mask(None);
+        assert!(!f32::from_bits(mask).is_nan());
+        // Fallback bone indices: 0=Pelvis(3), 1=Spine(3), 2=Neck(1), 3=Head(0),
+        // 6=Hand_L(0), 9=Hand_R(0), 12=Foot_L(0), 15=Foot_R(0), 10=Thigh_L(2), 13=Thigh_R(2)
+        assert_eq!((mask >> (0 * 2)) & 3, 3);
+        assert_eq!((mask >> (1 * 2)) & 3, 3);
+        assert_eq!((mask >> (2 * 2)) & 3, 1);
+        assert_eq!((mask >> (3 * 2)) & 3, 0);
+        assert_eq!((mask >> (6 * 2)) & 3, 0);
+        assert_eq!((mask >> (9 * 2)) & 3, 0);
+        assert_eq!((mask >> (10 * 2)) & 3, 2);
+        assert_eq!((mask >> (12 * 2)) & 3, 0);
+        assert_eq!((mask >> (13 * 2)) & 3, 2);
+        assert_eq!((mask >> (15 * 2)) & 3, 0);
+
+        let spline = RouteSpline::for_biome(BiomeId::MountainClimb);
+        let mut profile = default_player_profile();
+        profile.body_type = BodyType::Female;
+        profile.body_build = 0.75;
+        profile.frame_style = BikeFrameStyle::AeroCarbon;
+        profile.wheel_style = WheelStyle::TriSpoke;
+        profile.jersey_design = JerseyDesign::PolkaDots;
+        profile.headgear_style = HeadgearStyle::CyclingCap;
+
+        let mut parts = Vec::new();
+        build_rider_draw_parts(
+            &spline,
+            10.0,
+            0.7,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            RiderPoseMode::GearPreview(0.5),
+            &profile,
+            230,
+            None,
+            &mut parts,
+        );
+        assert!(parts.iter().any(|p| p.model == ModelId::BikeFrameAero));
+        assert_eq!(
+            parts.iter().filter(|p| p.model == ModelId::BikeWheelTriSpoke).count(),
+            2
+        );
+        let body = parts
+            .iter()
+            .find(|p| p.model == ModelId::RiderBodyFemale)
+            .expect("female body");
+        assert!((body.skin_pose_r[0] - 0.75).abs() < 1e-6);
+        assert_eq!(body.skin_pose_r[1].to_bits(), mask);
+        assert_eq!(body.jersey_design, JerseyDesign::PolkaDots);
+        assert!(parts.iter().any(|p| p.model == ModelId::HeadgearCyclingCap));
+
+        // HeadgearStyle::None omits any headgear draw part
+        profile.headgear_style = HeadgearStyle::None;
+        parts.clear();
+        build_rider_draw_parts(
+            &spline,
+            10.0,
+            0.7,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            RiderPoseMode::Pedaling,
+            &profile,
+            230,
+            None,
+            &mut parts,
+        );
+        assert!(!parts.iter().any(|p| matches!(
+            p.model,
+            ModelId::HeadgearAeroHelmet
+                | ModelId::HeadgearClassicHelmet
+                | ModelId::HeadgearCyclingCap
+                | ModelId::HeadgearTtHelmet
+        )));
     }
 }
 

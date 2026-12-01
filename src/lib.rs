@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod customization;
 pub mod hardware;
 pub mod lod;
 pub mod physics;
@@ -69,10 +70,10 @@ impl CadenciaSim {
         let player_profile = default_player_profile();
         let ai_riders = spawn_ai_peloton(spline.hero_start_dist_m, spline.total_length_m);
         let animals = spawn_biome_animals(biome, &spline);
-        let eff_camera = if screen == AppScreen::InGame {
-            camera_mode
-        } else {
-            CameraMode::MainMenu
+        let eff_camera = match screen {
+            AppScreen::InGame => camera_mode,
+            AppScreen::AvatarEditor => CameraMode::GearEditor,
+            _ => CameraMode::MainMenu,
         };
 
         #[cfg(all(not(target_arch = "wasm32"), feature = "ble"))]
@@ -139,9 +140,12 @@ impl CadenciaSim {
         self.screen = next_screen;
         self.hud_state.menu_open = false;
         if next_screen == AppScreen::InGame {
-            if self.camera_mode == CameraMode::MainMenu {
+            if matches!(self.camera_mode, CameraMode::MainMenu | CameraMode::GearEditor) {
                 self.camera_mode = CameraMode::Chase;
             }
+        } else if next_screen == AppScreen::AvatarEditor {
+            self.camera_mode = CameraMode::GearEditor;
+            self.hud_state.gear_preview_yaw = 0.0;
         } else {
             self.camera_mode = CameraMode::MainMenu;
             if was_in_game && next_screen == AppScreen::MainMenu {
@@ -358,7 +362,7 @@ impl WindowGpuState {
                 &self.sim.spline,
                 &self.sim.last_telemetry,
                 &self.sim.physics,
-                &self.sim.player_profile,
+                &mut self.sim.player_profile,
                 &self.sim.ai_riders,
                 &mut self.sim.sim_hw,
                 self.sim.use_simulator,
@@ -455,6 +459,7 @@ impl WindowGpuState {
             &self.sim.ai_riders,
             &self.sim.animals,
             self.sim.camera_mode,
+            self.sim.hud_state.gear_preview_yaw,
             &self.sim.graphics_settings,
             self.sim.time_s,
             Some((&paint_jobs, &screen_desc)),
@@ -840,6 +845,19 @@ pub fn android_main(app: android_activity::AndroidApp) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Default)]
+pub struct HeadlessGearOptions {
+    pub body_type: Option<crate::customization::BodyType>,
+    pub body_build: Option<f32>,
+    pub frame_style: Option<crate::customization::BikeFrameStyle>,
+    pub wheel_style: Option<crate::customization::WheelStyle>,
+    pub jersey_design: Option<crate::customization::JerseyDesign>,
+    pub headgear_style: Option<crate::customization::HeadgearStyle>,
+    pub gear_tab: Option<crate::customization::GearTab>,
+    pub gear_yaw: Option<f32>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_headless_screenshot(
     out_path: &str,
     biome: BiomeId,
@@ -872,6 +890,30 @@ pub fn render_headless_screenshot_at_distance(
     camera_mode: CameraMode,
     distance_override_m: Option<f32>,
 ) -> Result<(), String> {
+    render_headless_screenshot_with_options(
+        out_path,
+        biome,
+        screen,
+        width,
+        height,
+        camera_mode,
+        distance_override_m,
+        &HeadlessGearOptions::default(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub fn render_headless_screenshot_with_options(
+    out_path: &str,
+    biome: BiomeId,
+    screen: AppScreen,
+    width: u32,
+    height: u32,
+    camera_mode: CameraMode,
+    distance_override_m: Option<f32>,
+    gear_opts: &HeadlessGearOptions,
+) -> Result<(), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -897,6 +939,30 @@ pub fn render_headless_screenshot_at_distance(
         let s = sim.spline.sample(d);
         sim.physics = RiderPhysicsState::new_hero_default(d, s.pos.y, s.grade_pct);
         sim.ai_riders = spawn_ai_peloton(d, sim.spline.total_length_m);
+    }
+    if let Some(bt) = gear_opts.body_type {
+        sim.player_profile.body_type = bt;
+    }
+    if let Some(build) = gear_opts.body_build {
+        sim.player_profile.body_build = build.clamp(-1.0, 1.0);
+    }
+    if let Some(fs) = gear_opts.frame_style {
+        sim.player_profile.frame_style = fs;
+    }
+    if let Some(ws) = gear_opts.wheel_style {
+        sim.player_profile.wheel_style = ws;
+    }
+    if let Some(jd) = gear_opts.jersey_design {
+        sim.player_profile.jersey_design = jd;
+    }
+    if let Some(hg) = gear_opts.headgear_style {
+        sim.player_profile.headgear_style = hg;
+    }
+    if let Some(tab) = gear_opts.gear_tab {
+        sim.hud_state.gear_tab = tab;
+    }
+    if let Some(yaw) = gear_opts.gear_yaw {
+        sim.hud_state.gear_preview_yaw = yaw;
     }
     renderer.upload_world(&device, &sim.world_geo);
 
@@ -943,7 +1009,7 @@ pub fn render_headless_screenshot_at_distance(
                 &sim.spline,
                 &sim.last_telemetry,
                 &sim.physics,
-                &sim.player_profile,
+                &mut sim.player_profile,
                 &sim.ai_riders,
                 &mut sim.sim_hw,
                 sim.use_simulator,
@@ -982,6 +1048,7 @@ pub fn render_headless_screenshot_at_distance(
             &sim.ai_riders,
             &sim.animals,
             sim.camera_mode,
+            sim.hud_state.gear_preview_yaw,
             &sim.graphics_settings,
             sim.time_s,
             Some((&paint_jobs, &screen_desc)),
