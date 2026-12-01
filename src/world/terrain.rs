@@ -574,9 +574,153 @@ fn compute_grid_normals(verts: &mut [SceneVertex], indices: &[u32]) {
     }
 }
 
+#[inline]
+pub fn road_ring_count(spline: &RouteSpline) -> usize {
+    (spline.samples.len() / 2).max(240)
+}
+
+#[inline]
+fn road_vertex_crown(biome: BiomeId, lat: f32, road_hw: f32) -> f32 {
+    if biome == BiomeId::CoastalPromenade {
+        0.02
+    } else {
+        (1.0 - (lat / road_hw).powi(2)) * 0.05
+    }
+}
+
+/// Exact piecewise-linear road crown offset (in meters above `s.pos.y`) across the
+/// 5-vertex-wide road cross-section `[-hw, -0.5*hw, 0, 0.5*hw, hw]` used in `build_biome_world`.
+pub fn road_crown_at(biome: BiomeId, lateral_m: f32) -> f32 {
+    if biome == BiomeId::CoastalPromenade {
+        return 0.02;
+    }
+    let road_hw = biome.road_half_width();
+    let clamped = lateral_m.clamp(-road_hw, road_hw);
+    let road_lats = [-road_hw, -road_hw * 0.5, 0.0, road_hw * 0.5, road_hw];
+    let t_strip = ((clamped + road_hw) / (0.5 * road_hw)).clamp(0.0, 4.0);
+    let li = (t_strip.floor() as usize).min(3);
+    let u = (t_strip - li as f32).clamp(0.0, 1.0);
+    let c0 = road_vertex_crown(biome, road_lats[li], road_hw);
+    let c1 = road_vertex_crown(biome, road_lats[li + 1], road_hw);
+    c0 + (c1 - c0) * u
+}
+
+#[inline]
+fn eval_tri_y_xz(a: Vec3, b: Vec3, c: Vec3, wx: f32, wz: f32) -> Option<f32> {
+    let v0x = b.x - a.x;
+    let v0z = b.z - a.z;
+    let v1x = c.x - a.x;
+    let v1z = c.z - a.z;
+    let det = v0x * v1z - v1x * v0z;
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let dx = wx - a.x;
+    let dz = wz - a.z;
+    let inv_det = 1.0 / det;
+    let u = (dx * v1z - v1x * dz) * inv_det;
+    let v = (v0x * dz - dx * v0z) * inv_det;
+    let w = 1.0 - u - v;
+    const EPS: f32 = -1e-4;
+    if u >= EPS && v >= EPS && w >= EPS {
+        Some(w * a.y + u * b.y + v * c.y)
+    } else {
+        None
+    }
+}
+
+/// Evaluates the exact rendered road triangle mesh Y height at world horizontal coordinate
+/// `(wx, wz)` near `hint_distance_m`, matching `build_biome_world`'s ring spacing, cross-section
+/// vertices, and quad diagonal split (`[i0, i1, i2], [i0, i2, i3]`).
+pub fn road_surface_y_at_xz(
+    biome: BiomeId,
+    spline: &RouteSpline,
+    hint_distance_m: f32,
+    wx: f32,
+    wz: f32,
+) -> Option<f32> {
+    let road_hw = biome.road_half_width();
+    let ring_count = road_ring_count(spline);
+    let step = spline.total_length_m / ring_count as f32;
+    let d_wrap = hint_distance_m.rem_euclid(spline.total_length_m);
+    let r0 = (d_wrap / step).floor() as isize;
+    let road_lats = [-road_hw, -road_hw * 0.5, 0.0, road_hw * 0.5, road_hw];
+    let crowns = [
+        road_vertex_crown(biome, road_lats[0], road_hw),
+        road_vertex_crown(biome, road_lats[1], road_hw),
+        road_vertex_crown(biome, road_lats[2], road_hw),
+        road_vertex_crown(biome, road_lats[3], road_hw),
+        road_vertex_crown(biome, road_lats[4], road_hw),
+    ];
+
+    for dr in [0_isize, 1, -1, 2, -2] {
+        let r = (r0 + dr).rem_euclid(ring_count as isize) as usize;
+        let s0 = spline.sample(r as f32 * step);
+        let s1 = spline.sample(((r + 1) % ring_count) as f32 * step);
+        for li in 0..4 {
+            let p0 = s0.pos + s0.right * road_lats[li] + Vec3::Y * crowns[li];
+            let p1 = s0.pos + s0.right * road_lats[li + 1] + Vec3::Y * crowns[li + 1];
+            let p2 = s1.pos + s1.right * road_lats[li + 1] + Vec3::Y * crowns[li + 1];
+            let p3 = s1.pos + s1.right * road_lats[li] + Vec3::Y * crowns[li];
+            if let Some(y) = eval_tri_y_xz(p0, p1, p2, wx, wz) {
+                return Some(y);
+            }
+            if let Some(y) = eval_tri_y_xz(p0, p2, p3, wx, wz) {
+                return Some(y);
+            }
+        }
+    }
+    None
+}
+
+/// Computes the exact piecewise-linear road triangle mesh Y height at `(distance_m, lateral_m)`,
+/// matching `build_biome_world`'s `ring_count`, `step`, `road_lats`, and triangle diagonal
+/// (`[i0, i1, i2], [i0, i2, i3]`).
+pub fn road_surface_point_y(
+    biome: BiomeId,
+    spline: &RouteSpline,
+    distance_m: f32,
+    lateral_m: f32,
+) -> f32 {
+    let road_hw = biome.road_half_width();
+    let clamped_lat = lateral_m.clamp(-road_hw, road_hw);
+    let s = spline.sample(distance_m);
+    let world_xz = s.pos + s.right * clamped_lat;
+    if let Some(y) = road_surface_y_at_xz(biome, spline, distance_m, world_xz.x, world_xz.z) {
+        return y;
+    }
+
+    // Parametric fallback matching [i0, i1, i2] (u >= v) and [i0, i2, i3] (u < v)
+    let ring_count = road_ring_count(spline);
+    let step = spline.total_length_m / ring_count as f32;
+    let d = distance_m.rem_euclid(spline.total_length_m);
+    let f_r = d / step;
+    let r = (f_r.floor() as usize) % ring_count;
+    let v = (f_r - f_r.floor()).clamp(0.0, 1.0);
+    let s0 = spline.sample(r as f32 * step);
+    let s1 = spline.sample(((r + 1) % ring_count) as f32 * step);
+
+    let road_lats = [-road_hw, -road_hw * 0.5, 0.0, road_hw * 0.5, road_hw];
+    let t_strip = ((clamped_lat + road_hw) / (0.5 * road_hw)).clamp(0.0, 4.0);
+    let li = (t_strip.floor() as usize).min(3);
+    let u = (t_strip - li as f32).clamp(0.0, 1.0);
+
+    let c0 = road_vertex_crown(biome, road_lats[li], road_hw);
+    let c1 = road_vertex_crown(biome, road_lats[li + 1], road_hw);
+    let y0 = s0.pos.y + c0;
+    let y1 = s0.pos.y + c1;
+    let y2 = s1.pos.y + c1;
+    let y3 = s1.pos.y + c0;
+    if u >= v {
+        (1.0 - u) * y0 + (u - v) * y1 + v * y2
+    } else {
+        (1.0 - v) * y0 + u * y2 + (v - u) * y3
+    }
+}
+
 pub fn build_biome_world(biome: BiomeId, spline: &RouteSpline) -> StaticWorldGeometry {
     let road_hw = biome.road_half_width();
-    let ring_count = (spline.samples.len() / 2).max(240);
+    let ring_count = road_ring_count(spline);
     let step = spline.total_length_m / ring_count as f32;
 
     // 1. Road ribbon mesh
@@ -599,11 +743,7 @@ pub fn build_biome_world(biome: BiomeId, spline: &RouteSpline) -> StaticWorldGeo
         let s = spline.sample(d);
         let d_uv = r as f32 * step;
         for (li, &lat) in road_lats.iter().enumerate() {
-            let crown = if biome == BiomeId::CoastalPromenade {
-                0.02
-            } else {
-                (1.0 - (lat / road_hw).powi(2)) * 0.05
-            };
+            let crown = road_vertex_crown(biome, lat, road_hw);
             let p = s.pos + s.right * lat + Vec3::Y * crown;
             let u = li as f32 / (n_rl - 1) as f32;
             road_vertices.push(SceneVertex::new(
@@ -1785,5 +1925,78 @@ pub fn build_biome_world(biome: BiomeId, spline: &RouteSpline) -> StaticWorldGeo
         sectors,
         octree,
         hero_sun_dir,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mesh_road_y_at_xz(geo: &StaticWorldGeometry, wx: f32, wz: f32) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for tri in geo.road_indices.chunks_exact(3) {
+            let a = Vec3::from(geo.road_vertices[tri[0] as usize].pos);
+            let b = Vec3::from(geo.road_vertices[tri[1] as usize].pos);
+            let c = Vec3::from(geo.road_vertices[tri[2] as usize].pos);
+            let min_x = a.x.min(b.x).min(c.x) - 1e-3;
+            let max_x = a.x.max(b.x).max(c.x) + 1e-3;
+            let min_z = a.z.min(b.z).min(c.z) - 1e-3;
+            let max_z = a.z.max(b.z).max(c.z) + 1e-3;
+            if wx < min_x || wx > max_x || wz < min_z || wz > max_z {
+                continue;
+            }
+            if let Some(y) = eval_tri_y_xz(a, b, c, wx, wz) {
+                best = Some(best.map_or(y, |prev| prev.max(y)));
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn road_surface_point_y_matches_generated_road_mesh_within_half_mm() {
+        for biome in BiomeId::ALL {
+            let spline = RouteSpline::for_biome(biome);
+            let geo = build_biome_world(biome, &spline);
+            let hw = biome.road_half_width();
+
+            // Verify piecewise-linear crown values at key lateral positions
+            if biome == BiomeId::CoastalPromenade {
+                assert!((road_crown_at(biome, 0.0) - 0.02).abs() < 1e-6);
+                assert!((road_crown_at(biome, hw * 0.5) - 0.02).abs() < 1e-6);
+            } else {
+                assert!((road_crown_at(biome, 0.0) - 0.05).abs() < 1e-6);
+                assert!((road_crown_at(biome, hw * 0.5) - 0.0375).abs() < 1e-6);
+                assert!((road_crown_at(biome, hw * 0.25) - 0.04375).abs() < 1e-6);
+                assert!(road_crown_at(biome, hw).abs() < 1e-6);
+            }
+
+            let lat_fracs = [-0.95_f32, -0.62, -0.50, -0.25, 0.0, 0.25, 0.50, 0.62, 0.95];
+            let mut max_err_m = 0.0_f32;
+            let num_dists = 24usize;
+            for di in 0..num_dists {
+                let d = (di as f32 + 0.37) / num_dists as f32 * spline.total_length_m;
+                let s = spline.sample(d);
+                for &lf in &lat_fracs {
+                    let lat = lf * hw;
+                    let p = s.pos + s.right * lat;
+                    let expected_y = mesh_road_y_at_xz(&geo, p.x, p.z).unwrap_or_else(|| {
+                        panic!("point ({d:.2}, {lat:.2}) on {biome:?} should hit road mesh")
+                    });
+                    let got_y = road_surface_point_y(biome, &spline, d, lat);
+                    let err = (got_y - expected_y).abs();
+                    max_err_m = max_err_m.max(err);
+                    assert!(
+                        err < 0.0005,
+                        "{biome:?} at d={d:.2}, lat={lat:.2}: road_surface_point_y={got_y:.6} vs mesh={expected_y:.6} (err={:.4} mm)",
+                        err * 1000.0
+                    );
+                }
+            }
+            assert!(
+                max_err_m < 0.0005,
+                "{biome:?} max error {:.4} mm >= 0.5 mm",
+                max_err_m * 1000.0
+            );
+        }
     }
 }

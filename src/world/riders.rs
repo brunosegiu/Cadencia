@@ -5,7 +5,7 @@ use crate::customization::{
     rgba_to_rgb_u8, BikeFrameStyle, BodyType, HeadgearStyle, JerseyDesign, WheelStyle,
     HAIR_SWATCHES, SHORTS_SWATCHES, SKIN_SWATCHES,
 };
-use crate::world::terrain::terrain_offset_y;
+use crate::world::terrain::{road_surface_point_y, road_surface_y_at_xz, terrain_offset_y};
 use crate::world::{BiomeId, RouteSpline};
 
 pub const MAX_CYCLIST_BONES: usize = 16;
@@ -571,12 +571,32 @@ pub fn pack_cyclist_bone_tier_mask(cyclist_skeleton: Option<&SkeletonInfo>) -> u
     mask
 }
 
+const REAR_WHEEL_Z: f32 = 0.475;
+const FRONT_WHEEL_Z: f32 = -0.465;
+const WHEELBASE_M: f32 = REAR_WHEEL_Z - FRONT_WHEEL_Z;
+const WHEEL_HUB_Y: f32 = 0.333;
+/// Small vertical clearance (1.2 mm) above the exact road triangle so tire treads never
+/// clip on curves, crown creases, or hills while remaining sub-pixel flush on the road.
+const WHEEL_GROUND_MARGIN_M: f32 = 0.0012;
+
+/// Returns `(outer_radius_m, tread_shoulder_half_width_m)` matching the exact Blender `.glb`
+/// vertex bounds of each wheel model.
+fn wheel_tire_geometry(style: WheelStyle) -> (f32, f32) {
+    match style {
+        WheelStyle::ClassicSpoked => (0.33947, 0.0046),
+        WheelStyle::DeepAero => (0.33950, 0.0033),
+        WheelStyle::TriSpoke => (0.33950, 0.0033),
+        WheelStyle::GravelKnobby => (0.33957, 0.0050),
+    }
+}
+
 /// Builds posed 3D draw parts for one cyclist (frame, 2 spinning wheels, spinning crank, torso, head/headgear, optional backpack, 2-bone IK thighs & calves).
 /// Note on glTF Y-up coordinate mapping from Blender (+Y forward, +Z up, +X right):
 /// In glTF / wgpu space: forward = -Z, up = +Y, right = +X!
 /// So a Blender point `(x, y, z)` becomes `(x, z, -y)` in local rider space.
 #[allow(clippy::too_many_arguments)]
 pub fn build_rider_draw_parts(
+    biome: BiomeId,
     spline: &RouteSpline,
     distance_m: f32,
     lateral_m: f32,
@@ -592,7 +612,6 @@ pub fn build_rider_draw_parts(
     out: &mut Vec<RiderPartDraw>,
 ) {
     let s = spline.sample(distance_m);
-    let world_pos = s.pos + s.right * lateral_m + Vec3::Y * 0.004;
 
     // Rider basis: local +X = right, local +Y = up, local -Z = forward tangent
     let z_back = (-s.tangent).normalize_or_zero();
@@ -623,13 +642,60 @@ pub fn build_rider_draw_parts(
         ),
     };
 
-    let basis = Mat4::from_cols(
+    // Unpitched yawed orientation aligned to the road spline frame.
+    let unpitched = Mat4::from_cols(
         x_right.extend(0.0),
         y_up.extend(0.0),
         z_back.extend(0.0),
-        world_pos.extend(1.0),
-    ) * Mat4::from_rotation_y(yaw_rot)
+        glam::Vec4::W,
+    ) * Mat4::from_rotation_y(yaw_rot);
+    let uy = unpitched.y_axis.truncate();
+    let uz = unpitched.z_axis.truncate();
+
+    // Evaluate the exact road triangle mesh Y directly beneath both tire contact points
+    // (accounting for road crown, ring-chord interpolation, and yaw rotation across the crown).
+    let center_base = s.pos + s.right * lateral_m;
+    let rear_pos_est = center_base + uz * REAR_WHEEL_Z;
+    let front_pos_est = center_base + uz * FRONT_WHEEL_Z;
+    let d_rear = distance_m - REAR_WHEEL_Z * yaw_rot.cos();
+    let lat_rear = lateral_m + REAR_WHEEL_Z * yaw_rot.sin();
+    let d_front = distance_m - FRONT_WHEEL_Z * yaw_rot.cos();
+    let lat_front = lateral_m + FRONT_WHEEL_Z * yaw_rot.sin();
+
+    let y_rear = road_surface_y_at_xz(biome, spline, d_rear, rear_pos_est.x, rear_pos_est.z)
+        .unwrap_or_else(|| road_surface_point_y(biome, spline, d_rear, lat_rear));
+    let y_front = road_surface_y_at_xz(biome, spline, d_front, front_pos_est.x, front_pos_est.z)
+        .unwrap_or_else(|| road_surface_point_y(biome, spline, d_front, lat_front));
+
+    // Exact pitch adjustment so the line connecting local (0, 0, REAR_WHEEL_Z) and
+    // (0, 0, FRONT_WHEEL_Z) matches (y_front - y_rear) over WHEELBASE_M.
+    let slope_target = (y_front - y_rear) / WHEELBASE_M;
+    let r_yz = uy.y.hypot(uz.y).max(1e-5);
+    let pitch_delta = (slope_target / r_yz).clamp(-0.95, 0.95).asin() + uz.y.atan2(uy.y);
+
+    let rot_basis = unpitched
+        * Mat4::from_rotation_x(pitch_delta)
         * Mat4::from_rotation_z(-eff_lean_rad);
+
+    // Exact wheel tire bottom clearance above the sloped road line connecting rear and front
+    // contact points. For any point `p`, `(p - P_rear).dot(v_sagittal)` is its exact vertical
+    // height `p.y - y_road_sagittal(p.xz)` above the sloped road plane along the bike's heading,
+    // because `v_sagittal.dot(bz) == 0` and `v_sagittal.y == 1.0`.
+    let (wheel_r_out, wheel_shoulder_w) = wheel_tire_geometry(profile.wheel_style);
+    let bz = rot_basis.z_axis.truncate();
+    let bz_horiz = Vec3::new(bz.x, 0.0, bz.z);
+    let bz_horiz_len = bz_horiz.length().max(1e-5);
+    let v_sagittal = Vec3::Y - (bz_horiz / bz_horiz_len) * (bz.y / bz_horiz_len);
+    let v_len_sq = v_sagittal.length_squared();
+    let axle_proj = rot_basis.x_axis.truncate().dot(v_sagittal);
+    let wheel_reach_along_v = wheel_r_out * (v_len_sq - axle_proj * axle_proj).max(0.0).sqrt()
+        + wheel_shoulder_w * axle_proj.abs();
+    let hub_along_v = rot_basis.y_axis.truncate().dot(v_sagittal) * WHEEL_HUB_Y;
+    let ground_y_at_origin = y_rear - bz.y * REAR_WHEEL_Z;
+    let tire_lift_y = wheel_reach_along_v - hub_along_v + WHEEL_GROUND_MARGIN_M;
+    let world_pos = Vec3::new(center_base.x, ground_y_at_origin + tire_lift_y, center_base.z);
+
+    let basis = Mat4::from_translation(world_pos) * rot_basis;
 
     let push_rigged = |out: &mut Vec<RiderPartDraw>,
                        model: ModelId,
@@ -690,8 +756,18 @@ pub fn build_rider_draw_parts(
         WheelStyle::GravelKnobby => ModelId::BikeWheelGravel,
     };
     let wheel_rot = Mat4::from_rotation_x(-eff_wheel_rad);
-    push(out, wheel_model, Mat4::from_translation(Vec3::new(0.0, 0.333, 0.475)) * wheel_rot, 1);
-    push(out, wheel_model, Mat4::from_translation(Vec3::new(0.0, 0.333, -0.465)) * wheel_rot, 1);
+    push(
+        out,
+        wheel_model,
+        Mat4::from_translation(Vec3::new(0.0, WHEEL_HUB_Y, REAR_WHEEL_Z)) * wheel_rot,
+        1,
+    );
+    push(
+        out,
+        wheel_model,
+        Mat4::from_translation(Vec3::new(0.0, WHEEL_HUB_Y, FRONT_WHEEL_Z)) * wheel_rot,
+        1,
+    );
 
     // Bottom bracket: Blender (0, -0.070, 0.275) -> wgpu (0, 0.275, 0.070)
     let crank_rot = Mat4::from_rotation_x(-eff_crank_rad);
@@ -759,8 +835,10 @@ pub fn build_rider_draw_parts(
         RiderPoseMode::Pedaling => solve_leg_angles(-1.0, std::f32::consts::PI),
         RiderPoseMode::MenuStopped | RiderPoseMode::GearPreview(_) => {
             // Left leg extended straight down past the bottom bracket with shoe planted flat on the ground!
+            // Raised slightly (+5 mm over upright sole offset) to compensate for the leftwards lean (-0.085 rad)
+            // so the outer sole edge rests flush on the road without clipping.
             let hip_l = Vec3::new(-0.105, hip_y, 0.235);
-            let ground_ankle_l = Vec3::new(-0.105, 0.073, 0.205);
+            let ground_ankle_l = Vec3::new(-0.105, 0.078, 0.205);
             solve_ik_target(hip_l, ground_ankle_l, 0.0)
         }
     };
@@ -2123,6 +2201,7 @@ mod tests {
 
         let mut parts = Vec::new();
         build_rider_draw_parts(
+            BiomeId::MountainClimb,
             &spline,
             10.0,
             0.7,
@@ -2155,6 +2234,7 @@ mod tests {
         profile.headgear_style = HeadgearStyle::None;
         parts.clear();
         build_rider_draw_parts(
+            BiomeId::MountainClimb,
             &spline,
             10.0,
             0.7,
@@ -2176,6 +2256,229 @@ mod tests {
                 | ModelId::HeadgearCyclingCap
                 | ModelId::HeadgearTtHelmet
         )));
+    }
+
+    #[test]
+    fn wheels_and_planted_shoe_rest_flush_on_road_across_biomes_styles_and_poses() {
+        let assets = crate::assets::AssetBank::load_embedded();
+        let mut profile = default_player_profile();
+        let mut parts = Vec::new();
+
+        for biome in BiomeId::ALL {
+            let spline = RouteSpline::for_biome(biome);
+            let test_dists = [
+                spline.hero_start_dist_m,
+                spline.hero_start_dist_m + 37.3,
+                spline.total_length_m * 0.25 + 1.8,
+                spline.total_length_m * 0.62 + 2.7,
+            ];
+            let showcase_lat = match biome {
+                BiomeId::CoastalPromenade => 2.15,
+                BiomeId::MountainClimb => 0.72,
+                BiomeId::RollingRuralGravel => 0.78,
+            };
+            let riding_lat = biome.player_lane_lat_m();
+
+            for &wheel_style in WheelStyle::ALL {
+                profile.wheel_style = wheel_style;
+                let wheel_model_id = match wheel_style {
+                    WheelStyle::ClassicSpoked => ModelId::BikeWheel,
+                    WheelStyle::DeepAero => ModelId::BikeWheelAero,
+                    WheelStyle::TriSpoke => ModelId::BikeWheelTriSpoke,
+                    WheelStyle::GravelKnobby => ModelId::BikeWheelGravel,
+                };
+                let wheel_mesh = assets.models.get(&wheel_model_id).expect("wheel model");
+
+                for &dist in &test_dists {
+                    // Build test scenarios: Pedaling (upright + leaned + oncoming), MenuStopped, GearPreview x 8 yaw angles
+                    let mut scenarios: Vec<(f32, f32, f32, f32, RiderPoseMode, String)> = vec![
+                        (riding_lat, 1.0, 0.35, 0.0, RiderPoseMode::Pedaling, "Pedaling(upright)".into()),
+                        (riding_lat, 1.0, 1.15, 0.18, RiderPoseMode::Pedaling, "Pedaling(lean+0.18)".into()),
+                        (riding_lat, 1.0, 2.05, -0.24, RiderPoseMode::Pedaling, "Pedaling(lean-0.24)".into()),
+                        (-1.15, -1.0, 0.72, 0.0, RiderPoseMode::Pedaling, "Pedaling(oncoming)".into()),
+                        (showcase_lat, 1.0, 0.0, 0.0, RiderPoseMode::MenuStopped, "MenuStopped".into()),
+                    ];
+                    for yi in 0..8 {
+                        let yaw = (yi as f32) * std::f32::consts::FRAC_PI_4;
+                        scenarios.push((
+                            showcase_lat,
+                            1.0,
+                            0.0,
+                            0.0,
+                            RiderPoseMode::GearPreview(yaw),
+                            format!("GearPreview({}deg)", yi * 45),
+                        ));
+                    }
+
+                    for (lat, dir, wheel_rad, lean_rad, pose, label) in scenarios {
+                        parts.clear();
+                        build_rider_draw_parts(
+                            biome,
+                            &spline,
+                            dist,
+                            lat,
+                            dir,
+                            wheel_rad,
+                            0.4,
+                            lean_rad,
+                            0.0,
+                            pose,
+                            &profile,
+                            230,
+                            None,
+                            &mut parts,
+                        );
+                        let wheel_parts: Vec<&RiderPartDraw> = parts
+                            .iter()
+                            .filter(|p| p.model == wheel_model_id)
+                            .collect();
+                        assert_eq!(wheel_parts.len(), 2, "expected rear and front wheels");
+
+                        for (wi, wp) in wheel_parts.iter().enumerate() {
+                            let wheel_name = if wi == 0 { "rear" } else { "front" };
+                            let hub_world = wp.transform.transform_point3(Vec3::ZERO);
+                            let road_at_hub = road_surface_y_at_xz(
+                                biome,
+                                &spline,
+                                dist,
+                                hub_world.x,
+                                hub_world.z,
+                            )
+                            .unwrap_or_else(|| road_surface_point_y(biome, &spline, dist, lat));
+
+                            let mut min_vert_pos = Vec3::splat(f32::MAX);
+                            let mut min_clearance_to_local_road = f32::MAX;
+                            for sec in &wheel_mesh.sections {
+                                for v in &sec.vertices {
+                                    let pw = wp.transform.transform_point3(Vec3::from(v.pos));
+                                    if pw.y < min_vert_pos.y {
+                                        min_vert_pos = pw;
+                                    }
+                                    // Check vertical clearance directly over the road triangle at this vertex's XZ
+                                    if pw.y < hub_world.y - 0.25 {
+                                        let road_here = road_surface_y_at_xz(
+                                            biome, &spline, dist, pw.x, pw.z,
+                                        )
+                                        .unwrap_or(road_at_hub);
+                                        let clearance = pw.y - road_here;
+                                        if clearance < min_clearance_to_local_road {
+                                            min_clearance_to_local_road = clearance;
+                                        }
+                                    }
+                                }
+                            }
+
+                            let road_at_lowest = road_surface_y_at_xz(
+                                biome,
+                                &spline,
+                                dist,
+                                min_vert_pos.x,
+                                min_vert_pos.z,
+                            )
+                            .unwrap_or(road_at_hub);
+                            let lowest_vert_clearance = min_vert_pos.y - road_at_lowest;
+                            assert!(
+                                min_clearance_to_local_road >= -0.001,
+                                "{biome:?} {wheel_style:?} {label} {wheel_name} wheel at d={dist:.1}: clips road by {:.2} mm (min_clearance={min_clearance_to_local_road:.5})",
+                                -min_clearance_to_local_road * 1000.0
+                            );
+                            assert!(
+                                min_clearance_to_local_road <= 0.008,
+                                "{biome:?} {wheel_style:?} {label} {wheel_name} wheel at d={dist:.1}: floats {:.2} mm above road",
+                                min_clearance_to_local_road * 1000.0
+                            );
+                            assert!(
+                                lowest_vert_clearance >= -0.001 && lowest_vert_clearance <= 0.008,
+                                "{biome:?} {wheel_style:?} {label} {wheel_name} wheel at d={dist:.1}: lowest-vertex clearance={:.2} mm outside [-1, +8] mm",
+                                lowest_vert_clearance * 1000.0
+                            );
+                        }
+                    }
+                }
+            }
+
+            // Verify planted left shoe sole in MenuStopped & GearPreview rests flush on the road
+            for body_type in [BodyType::Male, BodyType::Female] {
+                let body_id = match body_type {
+                    BodyType::Male => ModelId::RiderBodyMale,
+                    BodyType::Female => ModelId::RiderBodyFemale,
+                };
+                let body_mesh = assets.models.get(&body_id).expect("body model");
+                let skel = body_mesh.skeleton.as_ref().expect("body skeleton");
+                let foot_l_idx = skel.bone_index("Foot_L").expect("Foot_L bone") as u8;
+
+                profile.body_type = body_type;
+                profile.wheel_style = WheelStyle::ClassicSpoked;
+                parts.clear();
+                build_rider_draw_parts(
+                    biome,
+                    &spline,
+                    spline.hero_start_dist_m,
+                    showcase_lat,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    RiderPoseMode::MenuStopped,
+                    &profile,
+                    230,
+                    Some(skel),
+                    &mut parts,
+                );
+                let body_part = parts
+                    .iter()
+                    .find(|p| p.model == body_id)
+                    .expect("body draw part");
+                let bones = body_part.bone_matrices.expect("bone matrices");
+
+                let mut min_shoe_clearance = f32::MAX;
+                for sec in &body_mesh.sections {
+                    for (v, sw) in sec.vertices.iter().zip(sec.skin_weights.iter()) {
+                        let mut w_foot = 0.0_f32;
+                        for k in 0..4 {
+                            if sw.joints[k] == foot_l_idx {
+                                w_foot += sw.weights[k] as f32 / 255.0;
+                            }
+                        }
+                        if w_foot < 0.5 {
+                            continue;
+                        }
+                        let mut skinned = Vec3::ZERO;
+                        let p_local = Vec3::from(v.pos);
+                        for k in 0..4 {
+                            let wk = sw.weights[k] as f32 / 255.0;
+                            if wk > 0.0 {
+                                let ji = (sw.joints[k] as usize).min(MAX_CYCLIST_BONES - 1);
+                                skinned += bones[ji].transform_point3(p_local) * wk;
+                            }
+                        }
+                        let pw = body_part.transform.transform_point3(skinned);
+                        let road_here = road_surface_y_at_xz(
+                            biome,
+                            &spline,
+                            spline.hero_start_dist_m,
+                            pw.x,
+                            pw.z,
+                        )
+                        .unwrap_or_else(|| {
+                            road_surface_point_y(
+                                biome,
+                                &spline,
+                                spline.hero_start_dist_m,
+                                showcase_lat,
+                            )
+                        });
+                        min_shoe_clearance = min_shoe_clearance.min(pw.y - road_here);
+                    }
+                }
+                assert!(
+                    min_shoe_clearance >= -0.005 && min_shoe_clearance <= 0.012,
+                    "{biome:?} {body_type:?} MenuStopped planted left shoe sole clearance = {:.2} mm (expected flush near road)",
+                    min_shoe_clearance * 1000.0
+                );
+            }
+        }
     }
 }
 

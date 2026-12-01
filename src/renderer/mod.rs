@@ -11,7 +11,7 @@ use crate::world::riders::{
     build_animal_draw_parts, build_rider_draw_parts, AiRider, DynamicAnimal, RiderPartDraw,
     RiderPoseMode, RiderProfile, BIKE_COMPUTER_SCREEN_CORNERS, MAX_CYCLIST_BONES,
 };
-use crate::world::terrain::{Frustum, StaticWorldGeometry, WorldOctree};
+use crate::world::terrain::{road_surface_point_y, Frustum, StaticWorldGeometry, WorldOctree};
 use crate::world::{BiomeId, RouteSpline};
 
 pub const SHADOW_MAP_SIZE: u32 = 2048;
@@ -2387,7 +2387,9 @@ impl LigneClaireRenderer {
         };
 
         let player_sample = spline.sample(player_dist_m);
-        let player_pos = player_sample.pos + player_sample.right * eff_player_lat_m;
+        let player_ground_y = road_surface_point_y(biome, spline, player_dist_m, eff_player_lat_m);
+        let player_pos_xz = player_sample.pos + player_sample.right * eff_player_lat_m;
+        let player_pos = Vec3::new(player_pos_xz.x, player_ground_y, player_pos_xz.z);
         let forward = player_sample.tangent;
         let right = player_sample.right;
         let up = player_sample.up;
@@ -2702,6 +2704,7 @@ impl LigneClaireRenderer {
             RiderPoseMode::Pedaling
         };
         build_rider_draw_parts(
+            biome,
             spline,
             player_dist_m,
             eff_player_lat_m,
@@ -2730,6 +2733,7 @@ impl LigneClaireRenderer {
                 if s.pos.distance(cam_pos) < 180.0 {
                     let base_id = 210_u32.saturating_sub((ai_idx as u32) * 5).max(140);
                     build_rider_draw_parts(
+                        biome,
                         spline,
                         ai.distance_m,
                         ai.lateral_m,
