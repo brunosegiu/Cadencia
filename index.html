@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#9bb3c7" />
+  <meta name="theme-color" content="#24241e" />
   <meta name="description" content="Cadencia — Indoor cycling" />
   <title>Cadencia</title>
   <link data-trunk rel="copy-file" href="assets/icons/favicon.svg" />
@@ -20,12 +20,12 @@
   <link data-trunk rel="rust" data-target-name="cadencia_lib" data-no-default-features="true" data-wasm-opt="z" />
   <style>
     :root {
+      --bg: #24241e;
       --ink: #181614;
-      --ink-line: #1d1b18;
       --cream: #f5f2ea;
-      --cream-muted: #ded7c6;
-      --card-bg: rgba(34, 34, 28, 0.84);
-      --card-rim: rgba(218, 210, 192, 0.55);
+      --cream-muted: #d2cbb8;
+      --card-bg: #2d2d25;
+      --card-rim: rgba(218, 210, 192, 0.48);
       --blue: #4f87ba;
       --ochre: #e8be4a;
       --vermilion: #d65a3e;
@@ -38,7 +38,7 @@
       height: 100%;
       overflow: hidden;
       overscroll-behavior: none;
-      background: #9bb3c7;
+      background: #24241e;
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
@@ -61,12 +61,13 @@
       position: fixed;
       inset: 0;
       z-index: 10;
+      box-sizing: border-box;
       display: flex;
       align-items: center;
-      justify-content: flex-start;
-      padding: clamp(24px, 5vw, 56px) clamp(24px, 7.5vw, 118px);
+      justify-content: center;
+      padding: 24px;
       overflow: hidden;
-      background: linear-gradient(180deg, #9bb3c7 0%, #e7d9b9 52%, #f6dcb4 100%);
+      background: var(--bg);
       transition: opacity 0.3s ease-out, visibility 0.3s ease-out;
     }
 
@@ -80,84 +81,63 @@
       display: none;
     }
 
-    .cd-scene {
-      position: absolute;
-      inset: 0;
-      width: 100vw;
-      height: 100vh;
-      width: 100dvw;
-      height: 100dvh;
-      display: block;
-      pointer-events: none;
-    }
-
     .cd-ui {
-      position: relative;
-      z-index: 2;
-      width: min(410px, 100%);
+      width: min(360px, 100%);
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
-      gap: 18px;
-      margin-bottom: clamp(12px, 5vh, 52px);
+      align-items: center;
+      text-align: center;
+      gap: 20px;
     }
 
     .cd-brand {
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
-      gap: 6px;
+      align-items: center;
+      gap: 8px;
     }
 
     .cd-title {
       margin: 0;
-      font-size: clamp(2.55rem, 5.4vw, 3.85rem);
+      padding-left: 0.12em;
+      font-size: clamp(2.4rem, 6vw, 3.6rem);
       font-weight: 900;
       line-height: 1.0;
-      letter-spacing: 0.11em;
+      letter-spacing: 0.12em;
       text-transform: uppercase;
       color: var(--cream);
       paint-order: stroke fill;
       -webkit-text-stroke: 6.5px var(--ink);
       text-shadow:
         0 4px 0 var(--ink),
-        0 8px 18px rgba(24, 22, 20, 0.32);
+        0 10px 20px rgba(10, 9, 8, 0.45);
     }
 
     .cd-subtitle {
       margin: 0;
-      padding: 4px 12px;
-      font-size: clamp(0.88rem, 1.5vw, 1.02rem);
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      color: var(--cream);
-      background: rgba(34, 34, 28, 0.72);
-      border: 2px solid var(--ink);
-      border-radius: 999px;
-      box-shadow:
-        inset 0 0 0 1px rgba(218, 210, 192, 0.4),
-        0 3px 0 rgba(24, 22, 20, 0.35);
+      font-size: clamp(0.9rem, 1.8vw, 1.02rem);
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--cream-muted);
     }
 
     .cd-card {
-      width: 100%;
+      width: min(320px, 100%);
       box-sizing: border-box;
-      padding: 20px 22px 18px;
+      padding: 18px 20px 16px;
       background: var(--card-bg);
       color: var(--cream);
       border: 2px solid var(--ink);
-      border-radius: 16px;
+      border-radius: 14px;
       box-shadow:
         inset 0 0 0 1.5px var(--card-rim),
-        0 6px 0 rgba(20, 18, 16, 0.45),
-        0 14px 28px rgba(20, 18, 16, 0.22);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
+        0 5px 0 rgba(14, 13, 11, 0.6),
+        0 12px 24px rgba(10, 9, 8, 0.32);
     }
 
     .cd-error-badge {
       display: none;
-      margin: 0 0 10px;
+      margin: 0 auto 10px;
       padding: 4px 11px;
       width: fit-content;
       font-size: 0.76rem;
@@ -173,9 +153,9 @@
 
     .cd-progress-track {
       position: relative;
-      height: 12px;
+      height: 11px;
       margin: 0 0 12px;
-      background: rgba(18, 18, 14, 0.72);
+      background: #1a1a16;
       border: 2px solid var(--ink);
       border-radius: 999px;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -201,11 +181,15 @@
 
     #cadencia-status {
       margin: 0;
-      font-size: 0.98rem;
+      font-size: 0.96rem;
       line-height: 1.48;
       font-weight: 700;
-      letter-spacing: 0.02em;
+      letter-spacing: 0.03em;
       color: var(--cream);
+    }
+
+    #cadencia-loading[data-state="error"] .cd-card {
+      width: 100%;
     }
 
     #cadencia-loading[data-state="error"] .cd-progress-track {
@@ -221,85 +205,15 @@
       color: var(--cream-muted);
     }
 
-    .cd-wheel-spin {
-      animation: cd-spin-ccw 1.05s linear infinite;
-    }
-
-    .cd-crank-spin {
-      animation: cd-spin-ccw 0.95s linear infinite;
-    }
-
-    .cd-rider-bob {
-      animation: cd-bob 0.75s ease-in-out infinite;
-    }
-
-    .cd-cloud-drift-slow {
-      animation: cd-drift 38s ease-in-out infinite alternate;
-    }
-
-    .cd-cloud-drift-fast {
-      animation: cd-drift 28s ease-in-out infinite alternate-reverse;
-    }
-
-    .cd-wind-streak {
-      animation: cd-streak 1.2s ease-in-out infinite;
-    }
-
     @keyframes cd-progress-slide {
       0% { transform: translateX(-105%); }
       100% { transform: translateX(235%); }
     }
 
-    @keyframes cd-spin-ccw {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(-360deg); }
-    }
-
-    @keyframes cd-bob {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(-2.2px); }
-    }
-
-    @keyframes cd-drift {
-      from { transform: translateX(-14px); }
-      to { transform: translateX(18px); }
-    }
-
-    @keyframes cd-streak {
-      0%, 100% { opacity: 0.25; transform: translateX(0px); }
-      50% { opacity: 0.65; transform: translateX(10px); }
-    }
-
-    @media (max-width: 759px) {
-      #cadencia-loading {
-        align-items: flex-start;
-        justify-content: center;
-        padding: clamp(32px, 10vh, 88px) 20px 24px;
-      }
-
-      .cd-ui {
-        align-items: center;
-        text-align: center;
-        margin-bottom: 0;
-      }
-
-      .cd-brand {
-        align-items: center;
-      }
-
-      .cd-error-badge {
-        margin-inline: auto;
-      }
-    }
-
     @media (prefers-reduced-motion: reduce) {
-      .cd-wheel-spin,
-      .cd-crank-spin,
-      .cd-rider-bob,
-      .cd-cloud-drift-slow,
-      .cd-cloud-drift-fast,
-      .cd-wind-streak {
+      .cd-progress-bar {
         animation: none;
+        left: 27%;
       }
     }
   </style>
@@ -308,293 +222,6 @@
   <canvas id="cadencia-canvas" tabindex="0"></canvas>
 
   <div id="cadencia-loading" data-state="loading" role="status" aria-live="polite">
-    <svg class="cd-scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <defs>
-        <linearGradient id="cd-sky" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#9bb3c7" />
-          <stop offset="46%" stop-color="#c9d4cf" />
-          <stop offset="76%" stop-color="#e7d9b9" />
-          <stop offset="100%" stop-color="#f6dcb4" />
-        </linearGradient>
-      </defs>
-
-      <!-- Warm golden-hour sky -->
-      <rect x="0" y="0" width="1600" height="580" fill="url(#cd-sky)" />
-
-      <!-- Soft golden sun disc -->
-      <g>
-        <circle cx="1225" cy="182" r="112" fill="#f9e3b2" opacity="0.32" />
-        <circle cx="1225" cy="182" r="74" fill="#fcebc2" opacity="0.52" />
-        <circle cx="1225" cy="182" r="46" fill="#fff0c8" />
-      </g>
-
-      <!-- Ink-outlined stylized clouds -->
-      <g class="cd-cloud-drift-slow" stroke="#1d1b18" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
-        <path d="M 148 168 L 372 168 C 388 168 394 152 380 144 C 370 138 356 140 348 142 C 344 118 318 104 294 114 C 282 94 246 92 228 112 C 204 106 178 122 174 142 C 154 142 138 154 148 168 Z" fill="#faf3e3" />
-        <path d="M 152 168 L 370 168 C 378 168 383 163 383 158 L 150 158 C 146 163 148 168 152 168 Z" fill="#e2d7be" stroke="none" />
-        <path d="M 148 168 L 372 168" fill="none" />
-      </g>
-
-      <g class="cd-cloud-drift-fast" stroke="#1d1b18" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
-        <path d="M 730 136 L 916 136 C 930 136 934 122 920 116 C 910 112 898 114 892 115 C 886 96 862 86 842 96 C 826 82 796 86 786 106 C 766 104 748 114 744 122 C 730 122 722 130 730 136 Z" fill="#faf3e3" />
-        <path d="M 734 136 L 914 136 C 920 136 924 132 924 128 L 732 128 C 729 132 730 136 734 136 Z" fill="#e2d7be" stroke="none" />
-        <path d="M 730 136 L 916 136" fill="none" />
-      </g>
-
-      <g class="cd-cloud-drift-slow" stroke="#1d1b18" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-        <path d="M 1318 242 L 1476 242 C 1488 242 1492 230 1480 225 C 1470 221 1456 222 1450 223 C 1444 206 1422 200 1404 209 C 1388 198 1362 203 1354 218 C 1336 218 1316 228 1318 242 Z" fill="#faf3e3" />
-        <path d="M 1322 242 L 1474 242 C 1480 242 1483 238 1483 235 L 1320 235 C 1318 238 1319 242 1322 242 Z" fill="#e2d7be" stroke="none" />
-        <path d="M 1318 242 L 1476 242" fill="none" />
-      </g>
-
-      <!-- Distant sunlit mountain ranges -->
-      <path d="M -20 458 L 120 368 L 245 392 L 430 326 L 615 384 L 785 344 L 980 398 L 1160 338 L 1365 304 L 1520 356 L 1620 332 L 1620 530 L -20 530 Z"
-            fill="#b8b5a6" stroke="#3f3b35" stroke-width="1.5" stroke-linejoin="round" />
-      <!-- Sunlit warm limestone cliff facets on distant range -->
-      <path d="M 430 326 L 512 372 L 478 408 L 414 398 Z" fill="#c9c2ae" />
-      <path d="M 1365 304 L 1466 364 L 1410 416 L 1338 398 Z" fill="#cfc7b3" />
-
-      <!-- Mid-distance ridge -->
-      <path d="M -20 472 Q 195 404 420 438 Q 660 472 890 426 Q 1125 384 1345 432 Q 1495 462 1620 418 L 1620 580 L -20 580 Z"
-            fill="#a3a98d" stroke="#2c2924" stroke-width="1.6" stroke-linejoin="round" />
-
-      <!-- Distant hillside trees (cypress / pine / palm silhouettes) -->
-      <g stroke="#1d1b18" stroke-width="1.5" stroke-linejoin="round">
-        <!-- Left hilltop pines -->
-        <path d="M 228 452 L 238 406 L 248 452 Z" fill="#587338" />
-        <path d="M 252 454 L 266 394 L 280 454 Z" fill="#4c6630" />
-        <path d="M 284 456 L 294 416 L 304 456 Z" fill="#587338" />
-        <!-- Mid-left ridge trees -->
-        <path d="M 608 474 L 617 434 L 626 474 Z" fill="#587338" />
-        <path d="M 628 478 L 640 428 L 652 478 Z" fill="#49622e" />
-        <!-- Right hillside coastal/rural palms -->
-        <path d="M 1118 468 Q 1124 434 1120 404" fill="none" stroke="#6a513a" stroke-width="4" stroke-linecap="round" />
-        <path d="M 1120 406 Q 1098 396 1084 408 M 1120 406 Q 1104 388 1094 392 M 1120 406 Q 1138 386 1152 396 M 1120 406 Q 1144 398 1154 412 M 1120 406 Q 1124 382 1136 382"
-              fill="none" stroke="#4d6b32" stroke-width="3.2" stroke-linecap="round" />
-        <path d="M 1168 462 Q 1164 434 1169 412" fill="none" stroke="#6a513a" stroke-width="3.4" stroke-linecap="round" />
-        <path d="M 1169 413 Q 1150 405 1140 415 M 1169 413 Q 1158 398 1149 401 M 1169 413 Q 1185 397 1196 406 M 1169 413 Q 1188 408 1197 419"
-              fill="none" stroke="#587338" stroke-width="2.8" stroke-linecap="round" />
-        <!-- Far right pines -->
-        <path d="M 1368 434 L 1380 374 L 1392 434 Z" fill="#4c6630" />
-        <path d="M 1396 436 L 1412 364 L 1428 436 Z" fill="#587338" />
-        <path d="M 1432 438 L 1444 386 L 1456 438 Z" fill="#49622e" />
-      </g>
-
-      <!-- Mid-ground rolling olive-green hills -->
-      <g stroke="#1d1b18" stroke-width="1.8" stroke-linejoin="round">
-        <!-- Left sunlit olive hill -->
-        <path d="M -20 518 Q 220 440 485 470 Q 730 498 965 504 L 965 650 L -20 650 Z" fill="#98ab5c" />
-        <!-- Flat cel-shaded shadow slope -->
-        <path d="M -20 554 Q 210 512 455 538 Q 680 562 910 540 L 910 640 L -20 640 Z" fill="#889c4e" stroke="none" />
-
-        <!-- Right sunlit olive hill -->
-        <path d="M 815 516 Q 1085 478 1345 432 Q 1495 408 1620 426 L 1620 690 L 815 690 Z" fill="#98ab5c" />
-        <!-- Warm sunlit cliff/boulder formation on right hill -->
-        <path d="M 1295 524 L 1356 474 L 1452 482 L 1502 528 L 1438 548 L 1324 544 Z" fill="#c4bca8" />
-        <path d="M 1295 524 L 1356 474 L 1378 518 L 1324 544 Z" fill="#a29a86" stroke="none" />
-        <path d="M 1295 524 L 1356 474 L 1452 482 L 1502 528 L 1438 548 L 1324 544 Z" fill="none" />
-      </g>
-
-      <!-- Foreground olive meadow -->
-      <g stroke="#1d1b18" stroke-width="1.8" stroke-linejoin="round">
-        <path d="M -20 582 Q 320 538 710 534 Q 1120 530 1620 564 L 1620 920 L -20 920 Z" fill="#7c9348" />
-        <!-- Sunlit upper grass strip -->
-        <path d="M -20 582 Q 320 538 710 534 Q 1120 530 1620 564 L 1620 612 Q 1110 578 700 582 Q 310 588 -20 632 Z" fill="#8ea352" stroke="none" />
-        <path d="M -20 582 Q 320 538 710 534 Q 1120 530 1620 564" fill="none" />
-
-        <!-- Sunlit foreground boulders -->
-        <path d="M 146 654 L 194 612 L 266 618 L 292 658 L 222 672 L 158 666 Z" fill="#c4bca8" />
-        <path d="M 146 654 L 194 612 L 208 656 L 158 666 Z" fill="#9f9784" stroke="none" />
-        <path d="M 146 654 L 194 612 L 266 618 L 292 658 L 222 672 L 158 666 Z" fill="none" />
-
-        <path d="M 1438 618 L 1482 586 L 1546 594 L 1564 624 L 1492 634 Z" fill="#c4bca8" />
-        <path d="M 1438 618 L 1482 586 L 1494 622 L 1438 618 Z" fill="#9f9784" stroke="none" />
-        <path d="M 1438 618 L 1482 586 L 1546 594 L 1564 624 L 1492 634 Z" fill="none" />
-      </g>
-
-      <!-- Sweeping perspective golden-ochre road -->
-      <g stroke-linejoin="round" stroke-linecap="round">
-        <!-- Gravel road shoulder -->
-        <path d="M 488 920 C 605 744 744 596 908 504 L 932 504 C 1030 578 1345 702 1625 842 L 1625 920 Z"
-              fill="#c19e66" stroke="#1d1b18" stroke-width="1.8" />
-        <!-- Main golden-ochre road deck -->
-        <path d="M 548 920 C 654 748 776 598 914 504 L 928 504 C 1018 578 1310 714 1595 920 Z"
-              fill="#d4b37a" stroke="#1d1b18" stroke-width="2" />
-        <!-- Crisp off-white road edge stripes -->
-        <path d="M 594 920 C 690 752 794 602 917 506" fill="none" stroke="#f4efe2" stroke-width="4.2" />
-        <path d="M 1538 920 C 1272 722 1004 584 926 506" fill="none" stroke="#f4efe2" stroke-width="4.2" />
-        <!-- Double warm-yellow centerlines -->
-        <path d="M 1032 920 C 974 744 934 604 920 506" fill="none" stroke="#8f6d24" stroke-width="7.5" opacity="0.45" />
-        <path d="M 1020 920 C 966 744 930 604 919 506" fill="none" stroke="#e2b23b" stroke-width="3.6" />
-        <path d="M 1044 920 C 982 744 938 604 922 506" fill="none" stroke="#e2b23b" stroke-width="3.6" />
-      </g>
-
-      <!-- Receding ink-outlined wooden fenceposts and wires along left roadside -->
-      <g stroke="#1d1b18" stroke-linejoin="round" stroke-linecap="round">
-        <!-- Upper & lower fence wires -->
-        <path d="M 468 800 C 562 696 672 604 834 522" fill="none" stroke="#3c3228" stroke-width="1.6" />
-        <path d="M 468 824 C 562 714 672 616 834 530" fill="none" stroke="#3c3228" stroke-width="1.4" />
-        <!-- Fenceposts from far to near -->
-        <rect x="831" y="514" width="4.5" height="22" fill="#7d5e43" stroke-width="1.2" />
-        <rect x="782" y="538" width="5.5" height="27" fill="#7d5e43" stroke-width="1.3" />
-        <rect x="724" y="570" width="6.5" height="33" fill="#7d5e43" stroke-width="1.4" />
-        <rect x="658" y="612" width="8" height="40" fill="#7d5e43" stroke-width="1.5" />
-        <rect x="586" y="666" width="10" height="50" fill="#7d5e43" stroke-width="1.6" />
-        <rect x="514" y="730" width="12.5" height="62" fill="#7d5e43" stroke-width="1.8" />
-        <rect x="458" y="786" width="15" height="74" fill="#7d5e43" stroke-width="1.9" />
-      </g>
-
-      <!-- Animated crisp ink-outlined road cyclist climbing into the curve -->
-      <g transform="translate(1135, 692) scale(1.24) rotate(-5)">
-        <!-- Ground contact shadow -->
-        <ellipse cx="2" cy="45" rx="88" ry="10" fill="#1d1b18" opacity="0.24" />
-
-        <!-- Subtle wind streaks behind rider -->
-        <g class="cd-wind-streak" stroke="#f5f2ea" stroke-width="2" stroke-linecap="round" opacity="0.5">
-          <line x1="88" y1="-88" x2="128" y2="-88" />
-          <line x1="96" y1="-64" x2="144" y2="-64" />
-          <line x1="104" y1="-34" x2="134" y2="-34" />
-        </g>
-
-        <g class="cd-rider-bob">
-          <!-- Front wheel (spokes rotate smoothly around 0,0) -->
-          <g transform="translate(-66, 0)">
-            <circle cx="0" cy="0" r="41" fill="none" stroke="#24221e" stroke-width="6.5" />
-            <circle cx="0" cy="0" r="41" fill="none" stroke="#1d1b18" stroke-width="1.6" />
-            <circle cx="0" cy="0" r="35.5" fill="none" stroke="#dfd8c8" stroke-width="2.4" />
-            <circle cx="0" cy="0" r="34" fill="none" stroke="#1d1b18" stroke-width="1.1" />
-            <g class="cd-wheel-spin">
-              <g stroke="#3d3933" stroke-width="1.35">
-                <line x1="-34" y1="0" x2="34" y2="0" />
-                <line x1="0" y1="-34" x2="0" y2="34" />
-                <line x1="-24" y1="-24" x2="24" y2="24" />
-                <line x1="-24" y1="24" x2="24" y2="-24" />
-              </g>
-              <path d="M -25 -25 A 35.5 35.5 0 0 1 12 -33.5" fill="none" stroke="#f5f2ea" stroke-width="2" stroke-linecap="round" />
-            </g>
-            <circle cx="0" cy="0" r="5" fill="#e8be4a" stroke="#1d1b18" stroke-width="1.6" />
-          </g>
-
-          <!-- Rear wheel -->
-          <g transform="translate(66, 0)">
-            <circle cx="0" cy="0" r="41" fill="none" stroke="#24221e" stroke-width="6.5" />
-            <circle cx="0" cy="0" r="41" fill="none" stroke="#1d1b18" stroke-width="1.6" />
-            <circle cx="0" cy="0" r="35.5" fill="none" stroke="#dfd8c8" stroke-width="2.4" />
-            <circle cx="0" cy="0" r="34" fill="none" stroke="#1d1b18" stroke-width="1.1" />
-            <g class="cd-wheel-spin">
-              <g stroke="#3d3933" stroke-width="1.35">
-                <line x1="-34" y1="0" x2="34" y2="0" />
-                <line x1="0" y1="-34" x2="0" y2="34" />
-                <line x1="-24" y1="-24" x2="24" y2="24" />
-                <line x1="-24" y1="24" x2="24" y2="-24" />
-              </g>
-              <path d="M 14 -32.5 A 35.5 35.5 0 0 1 33 12" fill="none" stroke="#f5f2ea" stroke-width="2" stroke-linecap="round" />
-            </g>
-            <circle cx="0" cy="0" r="6" fill="#d8d1c2" stroke="#1d1b18" stroke-width="1.6" />
-          </g>
-
-          <!-- Far leg (behind frame) -->
-          <g stroke="#1d1b18" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
-            <!-- Far thigh -->
-            <path d="M 32 -66 L -2 -34 L 7 -24 L 40 -54 Z" fill="#23211e" />
-            <!-- Far calf -->
-            <path d="M -2 -34 L 14 -6 L 22 -10 L 8 -32 Z" fill="#bd9072" />
-            <!-- Far shoe -->
-            <path d="M 10 -8 L 26 -10 L 29 -4 L 4 -2 Z" fill="#4f87ba" />
-          </g>
-
-          <!-- Bicycle chain & drivetrain -->
-          <line x1="8" y1="-4" x2="66" y2="-5" stroke="#2c2925" stroke-width="1.6" />
-          <line x1="8" y1="16" x2="66" y2="5" stroke="#2c2925" stroke-width="1.6" />
-
-          <!-- Diamond road bike frame (vermilion + ochre accents, crisp ink outlines) -->
-          <g stroke-linecap="round" stroke-linejoin="round">
-            <!-- Outer ink strokes for clean frame outlines -->
-            <g fill="none" stroke="#1d1b18" stroke-width="8.2">
-              <line x1="-66" y1="0" x2="-40" y2="-52" />
-              <line x1="-42" y1="-46" x2="25" y2="-48" />
-              <line x1="-43" y1="-39" x2="8" y2="6" />
-              <line x1="25" y1="-48" x2="8" y2="6" />
-              <line x1="8" y1="6" x2="66" y2="0" />
-              <line x1="25" y1="-48" x2="66" y2="0" />
-            </g>
-            <!-- Vermilion frame fill -->
-            <g fill="none" stroke="#c44f4a" stroke-width="4.8">
-              <line x1="-66" y1="0" x2="-40" y2="-52" />
-              <line x1="-42" y1="-46" x2="25" y2="-48" />
-              <line x1="-43" y1="-39" x2="8" y2="6" />
-              <line x1="25" y1="-48" x2="8" y2="6" />
-              <line x1="8" y1="6" x2="66" y2="0" />
-              <line x1="25" y1="-48" x2="66" y2="0" />
-            </g>
-            <!-- Ochre frame stripe accent on down tube -->
-            <line x1="-26" y1="-24" x2="-4" y2="-5" stroke="#e8be4a" stroke-width="4.4" />
-
-            <!-- Seatpost & racing saddle -->
-            <line x1="25" y1="-48" x2="31" y2="-65" stroke="#1d1b18" stroke-width="5.2" />
-            <line x1="25" y1="-48" x2="31" y2="-65" stroke="#dcd6c8" stroke-width="2.2" />
-            <path d="M 15 -66 Q 32 -70 48 -65 L 44 -60 L 18 -61 Z" fill="#262420" stroke="#1d1b18" stroke-width="1.8" />
-
-            <!-- Stem & drop handlebars -->
-            <line x1="-40" y1="-52" x2="-57" y2="-56" stroke="#1d1b18" stroke-width="5.4" />
-            <line x1="-40" y1="-52" x2="-57" y2="-56" stroke="#dcd6c8" stroke-width="2.2" />
-            <path d="M -56 -56 C -68 -56 -72 -45 -68 -37 C -64 -31 -55 -32 -49 -34"
-                  fill="none" stroke="#1d1b18" stroke-width="6.2" />
-            <path d="M -56 -56 C -68 -56 -72 -45 -68 -37 C -64 -31 -55 -32 -49 -34"
-                  fill="none" stroke="#2d2a26" stroke-width="3.2" />
-
-            <!-- Chainring & rotating crank -->
-            <g transform="translate(8, 6)">
-              <circle cx="0" cy="0" r="11.5" fill="#3a3732" stroke="#1d1b18" stroke-width="1.8" />
-              <circle cx="0" cy="0" r="5" fill="#d4b37a" stroke="#1d1b18" stroke-width="1.4" />
-              <g class="cd-crank-spin">
-                <line x1="0" y1="0" x2="-14" y2="14" stroke="#1d1b18" stroke-width="4.5" />
-                <line x1="0" y1="0" x2="-14" y2="14" stroke="#dcd6c8" stroke-width="2" />
-                <rect x="-20" y="12" width="11" height="3.6" rx="1.5" fill="#262420" stroke="#1d1b18" stroke-width="1.2" />
-              </g>
-            </g>
-          </g>
-
-          <!-- Cyclist rider (steel-blue jersey, vermilion stripe, ochre cuffs/shoes, cream aero helmet) -->
-          <g stroke="#1d1b18" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round">
-            <!-- Bib shorts / hip & near thigh -->
-            <path d="M 46 -67 C 40 -78 24 -76 16 -65 L 4 -24 L 18 -20 L 34 -52 C 42 -56 48 -60 46 -67 Z" fill="#2b2926" />
-            <!-- Near calf -->
-            <path d="M 6 -23 L -4 14 L 7 16 L 17 -20 Z" fill="#d9ab89" />
-            <!-- Cycling sock -->
-            <path d="M -2 5 L -4 14 L 7 16 L 9 7 Z" fill="#f5f2ea" />
-            <!-- Near cycling shoe -->
-            <path d="M -18 16 L 8 14 L 10 21 L -15 22 C -19 22 -21 18 -18 16 Z" fill="#e8be4a" />
-
-            <!-- Aero cycling torso (steel-blue jersey + vermilion side panel) -->
-            <path d="M 44 -69 C 34 -88 10 -106 -22 -106 C -30 -106 -34 -96 -28 -88 C -10 -78 8 -68 24 -64 C 34 -62 44 -63 44 -69 Z"
-                  fill="#4f87ba" />
-            <path d="M 28 -84 C 14 -92 -2 -97 -17 -98 L -21 -89 C -6 -83 9 -75 22 -72 Z"
-                  fill="#c44f4a" stroke-width="1.5" />
-
-            <!-- Arm reaching to brake hoods -->
-            <path d="M -22 -100 L -36 -76 L -27 -71 L -14 -93 Z" fill="#4f87ba" />
-            <!-- Ochre sleeve cuff -->
-            <path d="M -35 -79 L -26 -74 L -29 -69 L -38 -74 Z" fill="#e8be4a" stroke-width="1.5" />
-            <!-- Forearm -->
-            <path d="M -36 -75 L -58 -57 L -53 -51 L -29 -70 Z" fill="#d9ab89" />
-            <!-- Gloved hand on hood -->
-            <circle cx="-58" cy="-54" r="5" fill="#2b2926" />
-
-            <!-- Head, sunglasses & aero helmet -->
-            <circle cx="-39" cy="-111" r="10.5" fill="#d9ab89" />
-            <!-- Sunglasses -->
-            <path d="M -49 -113 L -39 -114 L -39 -108 L -48 -108 Z" fill="#1d1b18" stroke-width="1.2" />
-            <!-- Warm cream aero helmet -->
-            <path d="M -52 -113 C -51 -125 -36 -130 -22 -123 L -14 -116 L -28 -113 L -49 -112 Z" fill="#f5f2ea" />
-            <!-- Steel-blue helmet crest & vermilion tail -->
-            <path d="M -48 -117 C -43 -124 -32 -126 -22 -122 L -26 -116 L -46 -115 Z" fill="#4f87ba" stroke-width="1.4" />
-            <path d="M -26 -120 L -15 -116 L -25 -114 Z" fill="#c44f4a" stroke-width="1.2" />
-          </g>
-        </g>
-      </g>
-    </svg>
-
     <div class="cd-ui">
       <div class="cd-brand">
         <h1 class="cd-title">CADENCIA</h1>
