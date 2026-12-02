@@ -1,0 +1,242 @@
+# Cadencia — Localización en Español (es)
+# Formato: key = value
+# Reglas:
+# - Mantener el conjunto de claves 100% idéntico en todos los archivos de assets/lang/.
+# - Nunca incluir jerga técnica ni nombres de estilo artístico en textos visibles.
+
+# Idioma
+lang.name = Español
+
+# Menú Principal y Navegación
+menu.ride = RODAR
+menu.settings = AJUSTES
+menu.gear = EQUIPO
+menu.back = ATRÁS
+
+# Selección de Mundo
+world.select_title = ELEGIR MUNDO
+world.ride_world = RODAR MUNDO
+world.cerro.subtitle = Cumbre Alpina y Paso del Cañón
+world.cerro.stat_distance = CIRCUITO 1.8 KM
+world.cerro.stat_grade = +6.8% PEND. MÁX
+world.cerro.stat_surface = ASFALTO ALPINO
+world.rambla.subtitle = Bahía al Atardecer y Costa Colonial
+world.rambla.stat_distance = CIRCUITO 2.2 KM
+world.rambla.stat_grade = +2.4% PEND. MÁX
+world.rambla.stat_surface = PAVÉ COSTERO
+world.campo.subtitle = Colinas y Circuito Rural de Balastro
+world.campo.stat_distance = CIRCUITO 1.6 KM
+world.campo.stat_grade = +4.5% PEND. MÁX
+world.campo.stat_surface = BALASTRO RURAL
+
+# Modos de Cámara
+camera.main_menu = Menú Principal
+camera.gear_editor = Vista de Equipo
+camera.chase = Persecución
+camera.close = Cercana
+camera.wide = Amplia
+camera.side = Lateral
+camera.first_person = Primera Persona
+camera.chest_pov = POV Pecho
+camera.free_orbit = Órbita Libre
+camera.turnaround_back = Trasera
+camera.turnaround_back34 = 3/4 Trasera
+camera.turnaround_front34 = 3/4 Frontal
+
+# HUD en Carrera
+hud.unit_watts = W
+hud.w_per_kg = W/KG
+hud.w_per_kg_lower = w/kg
+hud.avg = PROM
+hud.rpm = RPM
+hud.speed_unit = KM/H
+hud.distance_unit = KM
+hud.elevation_unit = M
+hud.level_short = NVL
+hud.riders_nearby = Ciclistas Cercanos
+hud.take_screenshot = Capturar Pantalla
+hud.settings = Ajustes
+hud.camera_view = Vista de Cámara
+hud.head_unit.power = POTENCIA
+hud.head_unit.heart = PULSO
+hud.head_unit.hr_unit = PPM
+
+# Menú de Pausa y Rodillo
+pause.title = Centro de Control y Rodillo Cadencia
+pause.active_world = Mundo Activo
+pause.end_ride = Terminar / Menú Principal
+pause.camera_angle = Ángulo de Cámara
+pause.hardware_heading = Hardware y Rodillo Inteligente BLE
+pause.disconnect_ble = Desconectar BLE
+pause.simulator_heading = Controles del Simulador
+pause.power = Potencia (W)
+pause.cadence = Cadencia (RPM)
+pause.heart_rate = Pulso (PPM)
+pause.forces = Fuerzas
+pause.forces_drive = Impulso
+pause.forces_grav = Grav
+pause.forces_roll = Rod
+pause.forces_aero = Aero
+pause.forces_draft = Rebufo
+pause.hotkeys = Atajos: C Cámara · M/Esc Menú · ↑/↓ Vatios · ←/→ Marchas · F12 Captura
+pause.close_menu = Cerrar Menú
+
+# Pantalla de Ajustes
+settings.window_title = Ajustes de Juego y Gráficos
+settings.language = Idioma
+settings.graphics_heading = Gráficos y Renderizado
+settings.outline_weight = Grosor de Trazo
+settings.scale = Escala
+settings.draw_distance = Distancia de Dibujo del Paisaje
+settings.meters = Metros
+settings.fov_offset = Ajuste de Campo de Visión (FOV)
+settings.degrees = Grados
+settings.shadows = Activar Sombras Solares (2048x2048)
+settings.taa = Activar Suavizado Temporal (TAA)
+settings.reset_graphics = Restablecer Gráficos
+settings.trainer_heading = Juego y Rodillo Inteligente
+settings.builtin_simulator = Simulador Integrado
+settings.scan_ble = Buscar y Conectar BLE
+settings.disconnect = Desconectar
+settings.status = Estado
+settings.rider_weight = Peso del Ciclista (kg)
+settings.sim_power = Potencia Sim (W)
+settings.sim_cadence = Cadencia Sim (RPM)
+settings.sim_heart_rate = Pulso Sim (PPM)
+settings.virtual_gear = Marcha Virtual
+settings.erg_mode = Modo ERG
+settings.live_noise = Variación Real
+settings.erg_target = Objetivo ERG (W)
+settings.back_to_main_menu = Volver al Menú Principal
+
+# Pantalla de Equipo
+gear.tab.body = CUERPO
+gear.tab.maillot = MAILLOT
+gear.tab.head = CABEZA
+gear.tab.bike = BICI
+gear.body_type = TIPO DE CUERPO
+gear.body_build = COMPLEXIÓN
+gear.reset_zero = 0
+gear.build_thin = Delgado
+gear.build_thick = Robusto
+gear.skin_tone = TONO DE PIEL
+gear.hair_color = COLOR DE PELO
+gear.maillot_design = DISEÑO DE MAILLOT
+gear.primary_color = COLOR PRINCIPAL
+gear.secondary_color = COLOR SECUNDARIO
+gear.accent_color = COLOR DE ACENTO
+gear.bib_shorts = CULOTE
+gear.headwear_style = ESTILO DE CASCO
+gear.main_color = COLOR PRINCIPAL
+gear.select_headwear_first = Elige un casco primero
+gear.disabled = Desactivado
+gear.frame_style = ESTILO DE CUADRO
+gear.frame_color = COLOR DEL CUADRO
+gear.wheel_type = TIPO DE RUEDAS
+gear.randomize = Aleatorio
+gear.reset_defaults = Restablecer
+gear.drag_to_rotate = Arrastra para girar 360°
+gear.angle.front34 = 3/4 Frontal
+gear.angle.side = Lateral
+gear.angle.back34 = 3/4 Trasera
+gear.angle.back = Trasera
+gear.custom_color = Personalizado
+
+# Opciones de Personalización — Cuerpo
+body.a = A
+body.b = B
+
+# Opciones de Personalización — Cuadros de Bicicleta
+frame.classic_road.label = Ruta Clásica
+frame.classic_road.subtitle = Geometría Ruta Clásica
+frame.aero_carbon.label = Aero Carbono
+frame.aero_carbon.subtitle = Tubos Aero de Carbono
+frame.gravel_adventure.label = Gravel Aventura
+frame.gravel_adventure.subtitle = Gravel · Manillar Abierto
+frame.vintage_steel.label = Acero Clásico
+frame.vintage_steel.subtitle = Acero Retro con Racores
+
+# Opciones de Personalización — Ruedas
+wheel.classic_spoked.label = Rayos Clásicos
+wheel.classic_spoked.subtitle = Aro Aluminio · 25mm
+wheel.deep_aero.label = Perfil Aero
+wheel.deep_aero.subtitle = Perfil Carbono 60mm
+wheel.tri_spoke.label = Tres Aspas
+wheel.tri_spoke.subtitle = 3 Aspas de Carbono
+wheel.gravel_knobby.label = Gravel Tacos
+wheel.gravel_knobby.subtitle = Flanco Crema · Tacos
+
+# Opciones de Personalización — Diseños de Maillot
+jersey.classic_panel = Panel Clásico
+jersey.breton_stripes = Franjas Bretoñas
+jersey.champion_sash = Banda Campeón
+jersey.alpine_chevron = Chevrón Alpino
+jersey.polka_dots = Lunares Montaña
+jersey.vertical_race = Franja Vertical
+
+# Opciones de Personalización — Cascos y Gorras
+headgear.aero_helmet.label = Casco Aero
+headgear.aero_helmet.subtitle = Aero Ventilado
+headgear.classic_helmet.label = Casco Clásico
+headgear.classic_helmet.subtitle = Carcasa Clásica
+headgear.cycling_cap.label = Gorra Ciclista
+headgear.cycling_cap.subtitle = Gorra Ciclista
+headgear.time_trial_helmet.label = Casco Contrarreloj
+headgear.time_trial_helmet.subtitle = Contrarreloj Visera
+headgear.none.label = Sin Casco
+headgear.none.subtitle = Solo Pelo · Al Aire
+
+# Paletas de Color — Maillot, Culote, Casco y Cuadro
+color.steel_blue = Azul Acero
+color.vermilion = Bermellón
+color.maillot_ochre = Ocre Maillot
+color.cream_ivory = Marfil Crema
+color.alpine_pine = Pino Alpino
+color.midnight_navy = Azul Marino
+color.terracotta = Terracota
+color.coastal_teal = Turquesa Costero
+color.ink_charcoal = Carbón Tinta
+color.bordeaux = Burdeos
+color.marine_navy = Azul Marino
+color.espresso = Café Expreso
+color.slate_graphite = Grafito Pizarra
+color.forest_olive = Oliva Bosque
+color.burgundy = Borgoña
+color.slate_grey = Gris Pizarra
+color.crimson = Carmesí
+color.chalk_white = Blanco Tiza
+color.tour_ochre = Ocre Tour
+color.matte_ink = Negro Tinta
+color.racing_green = Verde Carrera
+color.celeste = Celeste
+color.slate_blue = Azul Pizarra
+color.celeste_mint = Celeste Clásico
+color.corsa_red = Rojo Corsa
+color.british_green = Verde Inglés
+color.champagne = Champán
+color.raw_carbon = Carbono Mate
+color.pearl_ivory = Marfil Perla
+color.cobalt = Cobalto
+color.burnt_copper = Cobre Tostado
+color.vintage_plum = Ciruela Clásico
+
+# Paletas de Color — Tonos de Piel
+color.skin.fair_porcelain = Claro Porcelana
+color.skin.warm_peach = Durazno Cálido
+color.skin.golden_olive = Oliva Dorado
+color.skin.sunlit_tan = Bronceado
+color.skin.warm_chestnut = Castaño Cálido
+color.skin.rich_espresso = Ébano Cálido
+
+# Paletas de Color — Colores de Pelo
+color.hair.ink_black = Negro Tinta
+color.hair.dark_espresso = Castaño Oscuro
+color.hair.chestnut = Castaño
+color.hair.copper_auburn = Cobrizo
+color.hair.golden_blonde = Rubio Dorado
+color.hair.silver_slate = Plata
+
+# Mensajes de Hardware y Navegador
+hardware.ble_unavailable = Bluetooth no disponible en esta versión
+web.error_3d_view = Este navegador no puede mostrar la vista 3D. Prueba una versión actualizada de Chrome, Edge, Safari o Firefox con la aceleración de hardware activada.
+web.error_start = No se pudo iniciar Cadencia en este navegador. Recarga la página e inténtalo de nuevo.

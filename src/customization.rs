@@ -1,6 +1,8 @@
 //! Rider, maillot, headwear, and bicycle customization types and curated
 //! Franco-Belgian *Ligne Claire* color palettes.
 
+use crate::i18n::{t, Language};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BodyType {
     /// Body Type A (feminine athletic silhouette).
@@ -13,18 +15,15 @@ pub enum BodyType {
 impl BodyType {
     pub const ALL: &'static [Self] = &[Self::Female, Self::Male];
 
-    pub fn label_en(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::Female => "A",
-            Self::Male => "B",
+            Self::Female => "body.a",
+            Self::Male => "body.b",
         }
     }
 
-    pub fn label_es(self) -> &'static str {
-        match self {
-            Self::Female => "A",
-            Self::Male => "B",
-        }
+    pub fn label(self, lang: Language) -> &'static str {
+        t(lang, self.label_key())
     }
 
     pub fn from_str_arg(s: &str) -> Option<Self> {
@@ -53,22 +52,30 @@ impl BikeFrameStyle {
         Self::VintageSteel,
     ];
 
-    pub fn label_en(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::ClassicRoad => "Classic Road",
-            Self::AeroCarbon => "Aero Carbon",
-            Self::GravelAdventure => "Gravel Adventure",
-            Self::VintageSteel => "Vintage Steel",
+            Self::ClassicRoad => "frame.classic_road.label",
+            Self::AeroCarbon => "frame.aero_carbon.label",
+            Self::GravelAdventure => "frame.gravel_adventure.label",
+            Self::VintageSteel => "frame.vintage_steel.label",
         }
     }
 
-    pub fn label_es(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
+        t(lang, self.label_key())
+    }
+
+    pub fn subtitle_key(self) -> &'static str {
         match self {
-            Self::ClassicRoad => "Ruta Clásica",
-            Self::AeroCarbon => "Aero Carbono",
-            Self::GravelAdventure => "Gravel Aventura",
-            Self::VintageSteel => "Acero Clásico",
+            Self::ClassicRoad => "frame.classic_road.subtitle",
+            Self::AeroCarbon => "frame.aero_carbon.subtitle",
+            Self::GravelAdventure => "frame.gravel_adventure.subtitle",
+            Self::VintageSteel => "frame.vintage_steel.subtitle",
         }
+    }
+
+    pub fn subtitle(self, lang: Language) -> &'static str {
+        t(lang, self.subtitle_key())
     }
 
     pub fn from_str_arg(s: &str) -> Option<Self> {
@@ -99,22 +106,30 @@ impl WheelStyle {
         Self::GravelKnobby,
     ];
 
-    pub fn label_en(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::ClassicSpoked => "Classic Spoked",
-            Self::DeepAero => "Deep Aero",
-            Self::TriSpoke => "Tri-Spoke",
-            Self::GravelKnobby => "Gravel Knobby",
+            Self::ClassicSpoked => "wheel.classic_spoked.label",
+            Self::DeepAero => "wheel.deep_aero.label",
+            Self::TriSpoke => "wheel.tri_spoke.label",
+            Self::GravelKnobby => "wheel.gravel_knobby.label",
         }
     }
 
-    pub fn label_es(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
+        t(lang, self.label_key())
+    }
+
+    pub fn subtitle_key(self) -> &'static str {
         match self {
-            Self::ClassicSpoked => "Rayos Clásicos",
-            Self::DeepAero => "Perfil Aero",
-            Self::TriSpoke => "Tres Aspas",
-            Self::GravelKnobby => "Gravel Tacos",
+            Self::ClassicSpoked => "wheel.classic_spoked.subtitle",
+            Self::DeepAero => "wheel.deep_aero.subtitle",
+            Self::TriSpoke => "wheel.tri_spoke.subtitle",
+            Self::GravelKnobby => "wheel.gravel_knobby.subtitle",
         }
+    }
+
+    pub fn subtitle(self, lang: Language) -> &'static str {
+        t(lang, self.subtitle_key())
     }
 
     pub fn from_str_arg(s: &str) -> Option<Self> {
@@ -160,26 +175,19 @@ impl JerseyDesign {
         }
     }
 
-    pub fn label_en(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::ClassicPanel => "Classic Panel",
-            Self::BretonStripes => "Breton Stripes",
-            Self::ChampionSash => "Champion Sash",
-            Self::AlpineChevron => "Alpine Chevron",
-            Self::PolkaDots => "Polka Dots",
-            Self::VerticalRace => "Vertical Race",
+            Self::ClassicPanel => "jersey.classic_panel",
+            Self::BretonStripes => "jersey.breton_stripes",
+            Self::ChampionSash => "jersey.champion_sash",
+            Self::AlpineChevron => "jersey.alpine_chevron",
+            Self::PolkaDots => "jersey.polka_dots",
+            Self::VerticalRace => "jersey.vertical_race",
         }
     }
 
-    pub fn label_es(self) -> &'static str {
-        match self {
-            Self::ClassicPanel => "Panel Clásico",
-            Self::BretonStripes => "Franjas Bretoñas",
-            Self::ChampionSash => "Banda Campeón",
-            Self::AlpineChevron => "Chevrón Alpino",
-            Self::PolkaDots => "Lunares Montaña",
-            Self::VerticalRace => "Franja Vertical",
-        }
+    pub fn label(self, lang: Language) -> &'static str {
+        t(lang, self.label_key())
     }
 
     pub fn from_str_arg(s: &str) -> Option<Self> {
@@ -214,24 +222,32 @@ impl HeadgearStyle {
         Self::None,
     ];
 
-    pub fn label_en(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::AeroHelmet => "Aero Helmet",
-            Self::ClassicHelmet => "Classic Helmet",
-            Self::CyclingCap => "Cycling Cap",
-            Self::TimeTrialHelmet => "Time Trial",
-            Self::None => "No Headwear",
+            Self::AeroHelmet => "headgear.aero_helmet.label",
+            Self::ClassicHelmet => "headgear.classic_helmet.label",
+            Self::CyclingCap => "headgear.cycling_cap.label",
+            Self::TimeTrialHelmet => "headgear.time_trial_helmet.label",
+            Self::None => "headgear.none.label",
         }
     }
 
-    pub fn label_es(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
+        t(lang, self.label_key())
+    }
+
+    pub fn subtitle_key(self) -> &'static str {
         match self {
-            Self::AeroHelmet => "Casco Aero",
-            Self::ClassicHelmet => "Casco Clásico",
-            Self::CyclingCap => "Gorra Ciclista",
-            Self::TimeTrialHelmet => "Casco Contrarreloj",
-            Self::None => "Sin Casco",
+            Self::AeroHelmet => "headgear.aero_helmet.subtitle",
+            Self::ClassicHelmet => "headgear.classic_helmet.subtitle",
+            Self::CyclingCap => "headgear.cycling_cap.subtitle",
+            Self::TimeTrialHelmet => "headgear.time_trial_helmet.subtitle",
+            Self::None => "headgear.none.subtitle",
         }
+    }
+
+    pub fn subtitle(self, lang: Language) -> &'static str {
+        t(lang, self.subtitle_key())
     }
 
     pub fn from_str_arg(s: &str) -> Option<Self> {
@@ -260,22 +276,17 @@ pub enum GearTab {
 impl GearTab {
     pub const ALL: &'static [Self] = &[Self::Body, Self::Maillot, Self::Head, Self::Bike];
 
-    pub fn label_en(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::Body => "BODY",
-            Self::Maillot => "MAILLOT",
-            Self::Head => "HEAD",
-            Self::Bike => "BIKE",
+            Self::Body => "gear.tab.body",
+            Self::Maillot => "gear.tab.maillot",
+            Self::Head => "gear.tab.head",
+            Self::Bike => "gear.tab.bike",
         }
     }
 
-    pub fn label_es(self) -> &'static str {
-        match self {
-            Self::Body => "CUERPO",
-            Self::Maillot => "MAILLOT",
-            Self::Head => "CABEZA",
-            Self::Bike => "BICI",
-        }
+    pub fn label(self, lang: Language) -> &'static str {
+        t(lang, self.label_key())
     }
 
     pub fn from_str_arg(s: &str) -> Option<Self> {
@@ -291,9 +302,14 @@ impl GearTab {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorSwatch {
-    pub name_en: &'static str,
-    pub name_es: &'static str,
+    pub name_key: &'static str,
     pub rgba: [f32; 4],
+}
+
+impl ColorSwatch {
+    pub fn name(self, lang: Language) -> &'static str {
+        t(lang, self.name_key)
+    }
 }
 
 /// Converts normalized `[0.0..=1.0]` RGBA into 8-bit RGB for portrait avatars.
@@ -308,53 +324,43 @@ pub fn rgba_to_rgb_u8(rgba: [f32; 4]) -> [u8; 3] {
 /// Curated Franco-Belgian *Ligne Claire* jersey palette (10 colors).
 pub const JERSEY_SWATCHES: &[ColorSwatch] = &[
     ColorSwatch {
-        name_en: "Steel Blue",
-        name_es: "Azul Acero",
+        name_key: "color.steel_blue",
         rgba: [0.310, 0.530, 0.730, 1.0],
     },
     ColorSwatch {
-        name_en: "Vermilion",
-        name_es: "Bermellón",
+        name_key: "color.vermilion",
         rgba: [0.770, 0.310, 0.290, 1.0],
     },
     ColorSwatch {
-        name_en: "Maillot Ochre",
-        name_es: "Ocre Maillot",
+        name_key: "color.maillot_ochre",
         rgba: [0.910, 0.750, 0.310, 1.0],
     },
     ColorSwatch {
-        name_en: "Cream Ivory",
-        name_es: "Marfil Crema",
+        name_key: "color.cream_ivory",
         rgba: [0.935, 0.905, 0.825, 1.0],
     },
     ColorSwatch {
-        name_en: "Alpine Pine",
-        name_es: "Pino Alpino",
+        name_key: "color.alpine_pine",
         rgba: [0.220, 0.480, 0.360, 1.0],
     },
     ColorSwatch {
-        name_en: "Midnight Navy",
-        name_es: "Azul Marino",
+        name_key: "color.midnight_navy",
         rgba: [0.180, 0.255, 0.435, 1.0],
     },
     ColorSwatch {
-        name_en: "Terracotta",
-        name_es: "Terracota",
+        name_key: "color.terracotta",
         rgba: [0.805, 0.440, 0.285, 1.0],
     },
     ColorSwatch {
-        name_en: "Coastal Teal",
-        name_es: "Turquesa Costero",
+        name_key: "color.coastal_teal",
         rgba: [0.265, 0.575, 0.590, 1.0],
     },
     ColorSwatch {
-        name_en: "Ink Charcoal",
-        name_es: "Carbón Tinta",
+        name_key: "color.ink_charcoal",
         rgba: [0.215, 0.230, 0.255, 1.0],
     },
     ColorSwatch {
-        name_en: "Bordeaux",
-        name_es: "Burdeos",
+        name_key: "color.bordeaux",
         rgba: [0.545, 0.225, 0.290, 1.0],
     },
 ];
@@ -362,33 +368,27 @@ pub const JERSEY_SWATCHES: &[ColorSwatch] = &[
 /// Curated bib shorts palette (6 colors).
 pub const SHORTS_SWATCHES: &[ColorSwatch] = &[
     ColorSwatch {
-        name_en: "Ink Charcoal",
-        name_es: "Carbón Tinta",
+        name_key: "color.ink_charcoal",
         rgba: [0.165, 0.175, 0.195, 1.0],
     },
     ColorSwatch {
-        name_en: "Marine Navy",
-        name_es: "Azul Marino",
+        name_key: "color.marine_navy",
         rgba: [0.155, 0.215, 0.325, 1.0],
     },
     ColorSwatch {
-        name_en: "Espresso",
-        name_es: "Café Expreso",
+        name_key: "color.espresso",
         rgba: [0.260, 0.205, 0.175, 1.0],
     },
     ColorSwatch {
-        name_en: "Slate Graphite",
-        name_es: "Grafito Pizarra",
+        name_key: "color.slate_graphite",
         rgba: [0.295, 0.315, 0.345, 1.0],
     },
     ColorSwatch {
-        name_en: "Forest Olive",
-        name_es: "Oliva Bosque",
+        name_key: "color.forest_olive",
         rgba: [0.235, 0.305, 0.225, 1.0],
     },
     ColorSwatch {
-        name_en: "Burgundy",
-        name_es: "Borgoña",
+        name_key: "color.burgundy",
         rgba: [0.355, 0.170, 0.205, 1.0],
     },
 ];
@@ -396,53 +396,43 @@ pub const SHORTS_SWATCHES: &[ColorSwatch] = &[
 /// Curated headwear shell & accent palette (10 colors).
 pub const HEADGEAR_SWATCHES: &[ColorSwatch] = &[
     ColorSwatch {
-        name_en: "Slate Grey",
-        name_es: "Gris Pizarra",
+        name_key: "color.slate_grey",
         rgba: [0.430, 0.460, 0.500, 1.0],
     },
     ColorSwatch {
-        name_en: "Crimson",
-        name_es: "Carmesí",
+        name_key: "color.crimson",
         rgba: [0.780, 0.310, 0.290, 1.0],
     },
     ColorSwatch {
-        name_en: "Chalk White",
-        name_es: "Blanco Tiza",
+        name_key: "color.chalk_white",
         rgba: [0.935, 0.925, 0.890, 1.0],
     },
     ColorSwatch {
-        name_en: "Tour Ochre",
-        name_es: "Ocre Tour",
+        name_key: "color.tour_ochre",
         rgba: [0.910, 0.750, 0.310, 1.0],
     },
     ColorSwatch {
-        name_en: "Steel Blue",
-        name_es: "Azul Acero",
+        name_key: "color.steel_blue",
         rgba: [0.310, 0.530, 0.730, 1.0],
     },
     ColorSwatch {
-        name_en: "Matte Ink",
-        name_es: "Negro Tinta",
+        name_key: "color.matte_ink",
         rgba: [0.195, 0.210, 0.235, 1.0],
     },
     ColorSwatch {
-        name_en: "Racing Green",
-        name_es: "Verde Carrera",
+        name_key: "color.racing_green",
         rgba: [0.225, 0.465, 0.340, 1.0],
     },
     ColorSwatch {
-        name_en: "Celeste",
-        name_es: "Celeste",
+        name_key: "color.celeste",
         rgba: [0.515, 0.765, 0.735, 1.0],
     },
     ColorSwatch {
-        name_en: "Terracotta",
-        name_es: "Terracota",
+        name_key: "color.terracotta",
         rgba: [0.805, 0.440, 0.285, 1.0],
     },
     ColorSwatch {
-        name_en: "Midnight Navy",
-        name_es: "Azul Marino",
+        name_key: "color.midnight_navy",
         rgba: [0.185, 0.260, 0.430, 1.0],
     },
 ];
@@ -450,53 +440,43 @@ pub const HEADGEAR_SWATCHES: &[ColorSwatch] = &[
 /// Curated bicycle frame paint palette (10 colors).
 pub const FRAME_SWATCHES: &[ColorSwatch] = &[
     ColorSwatch {
-        name_en: "Slate Blue",
-        name_es: "Azul Pizarra",
+        name_key: "color.slate_blue",
         rgba: [0.463, 0.525, 0.588, 1.0],
     },
     ColorSwatch {
-        name_en: "Celeste Mint",
-        name_es: "Celeste Clásico",
+        name_key: "color.celeste_mint",
         rgba: [0.475, 0.755, 0.705, 1.0],
     },
     ColorSwatch {
-        name_en: "Corsa Red",
-        name_es: "Rojo Corsa",
+        name_key: "color.corsa_red",
         rgba: [0.765, 0.255, 0.240, 1.0],
     },
     ColorSwatch {
-        name_en: "British Green",
-        name_es: "Verde Inglés",
+        name_key: "color.british_green",
         rgba: [0.205, 0.415, 0.305, 1.0],
     },
     ColorSwatch {
-        name_en: "Champagne",
-        name_es: "Champán",
+        name_key: "color.champagne",
         rgba: [0.855, 0.750, 0.510, 1.0],
     },
     ColorSwatch {
-        name_en: "Raw Carbon",
-        name_es: "Carbono Mate",
+        name_key: "color.raw_carbon",
         rgba: [0.225, 0.240, 0.265, 1.0],
     },
     ColorSwatch {
-        name_en: "Pearl Ivory",
-        name_es: "Marfil Perla",
+        name_key: "color.pearl_ivory",
         rgba: [0.910, 0.885, 0.825, 1.0],
     },
     ColorSwatch {
-        name_en: "Cobalt",
-        name_es: "Cobalto",
+        name_key: "color.cobalt",
         rgba: [0.235, 0.430, 0.705, 1.0],
     },
     ColorSwatch {
-        name_en: "Burnt Copper",
-        name_es: "Cobre Tostado",
+        name_key: "color.burnt_copper",
         rgba: [0.735, 0.420, 0.245, 1.0],
     },
     ColorSwatch {
-        name_en: "Vintage Plum",
-        name_es: "Ciruela Clásico",
+        name_key: "color.vintage_plum",
         rgba: [0.485, 0.225, 0.295, 1.0],
     },
 ];
@@ -504,33 +484,27 @@ pub const FRAME_SWATCHES: &[ColorSwatch] = &[
 /// Curated warm skin tone palette (6 tones).
 pub const SKIN_SWATCHES: &[ColorSwatch] = &[
     ColorSwatch {
-        name_en: "Fair Porcelain",
-        name_es: "Claro Porcelana",
+        name_key: "color.skin.fair_porcelain",
         rgba: [0.935, 0.790, 0.680, 1.0],
     },
     ColorSwatch {
-        name_en: "Warm Peach",
-        name_es: "Durazno Cálido",
+        name_key: "color.skin.warm_peach",
         rgba: [0.886, 0.698, 0.549, 1.0],
     },
     ColorSwatch {
-        name_en: "Golden Olive",
-        name_es: "Oliva Dorado",
+        name_key: "color.skin.golden_olive",
         rgba: [0.805, 0.610, 0.455, 1.0],
     },
     ColorSwatch {
-        name_en: "Sunlit Tan",
-        name_es: "Bronceado",
+        name_key: "color.skin.sunlit_tan",
         rgba: [0.695, 0.495, 0.355, 1.0],
     },
     ColorSwatch {
-        name_en: "Warm Chestnut",
-        name_es: "Castaño Cálido",
+        name_key: "color.skin.warm_chestnut",
         rgba: [0.540, 0.365, 0.255, 1.0],
     },
     ColorSwatch {
-        name_en: "Rich Espresso",
-        name_es: "Ébano Cálido",
+        name_key: "color.skin.rich_espresso",
         rgba: [0.365, 0.240, 0.175, 1.0],
     },
 ];
@@ -538,33 +512,27 @@ pub const SKIN_SWATCHES: &[ColorSwatch] = &[
 /// Curated hair color palette (6 tones).
 pub const HAIR_SWATCHES: &[ColorSwatch] = &[
     ColorSwatch {
-        name_en: "Ink Black",
-        name_es: "Negro Tinta",
+        name_key: "color.hair.ink_black",
         rgba: [0.135, 0.120, 0.115, 1.0],
     },
     ColorSwatch {
-        name_en: "Dark Espresso",
-        name_es: "Castaño Oscuro",
+        name_key: "color.hair.dark_espresso",
         rgba: [0.255, 0.170, 0.120, 1.0],
     },
     ColorSwatch {
-        name_en: "Chestnut",
-        name_es: "Castaño",
+        name_key: "color.hair.chestnut",
         rgba: [0.520, 0.335, 0.205, 1.0],
     },
     ColorSwatch {
-        name_en: "Copper Auburn",
-        name_es: "Cobrizo",
+        name_key: "color.hair.copper_auburn",
         rgba: [0.690, 0.355, 0.195, 1.0],
     },
     ColorSwatch {
-        name_en: "Golden Blonde",
-        name_es: "Rubio Dorado",
+        name_key: "color.hair.golden_blonde",
         rgba: [0.820, 0.680, 0.395, 1.0],
     },
     ColorSwatch {
-        name_en: "Silver Slate",
-        name_es: "Plata",
+        name_key: "color.hair.silver_slate",
         rgba: [0.710, 0.720, 0.735, 1.0],
     },
 ];
@@ -572,17 +540,20 @@ pub const HAIR_SWATCHES: &[ColorSwatch] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::has_key;
 
     #[test]
-    fn all_customization_enums_roundtrip_and_have_bilingual_labels() {
+    fn all_customization_enums_roundtrip_and_resolve_in_all_languages() {
         for &b in BodyType::ALL {
-            assert!(!b.label_en().is_empty());
-            assert!(!b.label_es().is_empty());
+            for lang in Language::ALL {
+                assert!(has_key(lang, b.label_key()));
+                assert!(!b.label(lang).is_empty());
+            }
         }
-        assert_eq!(BodyType::Female.label_en(), "A");
-        assert_eq!(BodyType::Female.label_es(), "A");
-        assert_eq!(BodyType::Male.label_en(), "B");
-        assert_eq!(BodyType::Male.label_es(), "B");
+        assert_eq!(BodyType::Female.label(Language::English), "A");
+        assert_eq!(BodyType::Female.label(Language::Spanish), "A");
+        assert_eq!(BodyType::Male.label(Language::English), "B");
+        assert_eq!(BodyType::Male.label(Language::Spanish), "B");
         assert_eq!(BodyType::from_str_arg("female"), Some(BodyType::Female));
         assert_eq!(BodyType::from_str_arg("A"), Some(BodyType::Female));
         assert_eq!(BodyType::from_str_arg("male"), Some(BodyType::Male));
@@ -590,8 +561,12 @@ mod tests {
         assert_eq!(BodyType::from_str_arg("unknown"), None);
 
         for &f in BikeFrameStyle::ALL {
-            assert!(!f.label_en().is_empty());
-            assert!(!f.label_es().is_empty());
+            for lang in Language::ALL {
+                assert!(has_key(lang, f.label_key()));
+                assert!(has_key(lang, f.subtitle_key()));
+                assert!(!f.label(lang).is_empty());
+                assert!(!f.subtitle(lang).is_empty());
+            }
         }
         assert_eq!(BikeFrameStyle::from_str_arg("classic"), Some(BikeFrameStyle::ClassicRoad));
         assert_eq!(BikeFrameStyle::from_str_arg("aero"), Some(BikeFrameStyle::AeroCarbon));
@@ -600,8 +575,12 @@ mod tests {
         assert_eq!(BikeFrameStyle::from_str_arg("invalid"), None);
 
         for &w in WheelStyle::ALL {
-            assert!(!w.label_en().is_empty());
-            assert!(!w.label_es().is_empty());
+            for lang in Language::ALL {
+                assert!(has_key(lang, w.label_key()));
+                assert!(has_key(lang, w.subtitle_key()));
+                assert!(!w.label(lang).is_empty());
+                assert!(!w.subtitle(lang).is_empty());
+            }
         }
         assert_eq!(WheelStyle::from_str_arg("classic"), Some(WheelStyle::ClassicSpoked));
         assert_eq!(WheelStyle::from_str_arg("aero"), Some(WheelStyle::DeepAero));
@@ -611,8 +590,10 @@ mod tests {
 
         for (idx, &j) in JerseyDesign::ALL.iter().enumerate() {
             assert_eq!(j.pattern_id(), idx as u32);
-            assert!(!j.label_en().is_empty());
-            assert!(!j.label_es().is_empty());
+            for lang in Language::ALL {
+                assert!(has_key(lang, j.label_key()));
+                assert!(!j.label(lang).is_empty());
+            }
         }
         assert_eq!(JerseyDesign::from_str_arg("classic"), Some(JerseyDesign::ClassicPanel));
         assert_eq!(JerseyDesign::from_str_arg("breton"), Some(JerseyDesign::BretonStripes));
@@ -623,8 +604,12 @@ mod tests {
         assert_eq!(JerseyDesign::from_str_arg("plaid"), None);
 
         for &h in HeadgearStyle::ALL {
-            assert!(!h.label_en().is_empty());
-            assert!(!h.label_es().is_empty());
+            for lang in Language::ALL {
+                assert!(has_key(lang, h.label_key()));
+                assert!(has_key(lang, h.subtitle_key()));
+                assert!(!h.label(lang).is_empty());
+                assert!(!h.subtitle(lang).is_empty());
+            }
         }
         assert_eq!(HeadgearStyle::from_str_arg("aero"), Some(HeadgearStyle::AeroHelmet));
         assert_eq!(HeadgearStyle::from_str_arg("classic"), Some(HeadgearStyle::ClassicHelmet));
@@ -633,9 +618,11 @@ mod tests {
         assert_eq!(HeadgearStyle::from_str_arg("none"), Some(HeadgearStyle::None));
         assert_eq!(HeadgearStyle::from_str_arg("sombrero"), None);
 
-        for &t in GearTab::ALL {
-            assert!(!t.label_en().is_empty());
-            assert!(!t.label_es().is_empty());
+        for &tab in GearTab::ALL {
+            for lang in Language::ALL {
+                assert!(has_key(lang, tab.label_key()));
+                assert!(!tab.label(lang).is_empty());
+            }
         }
         assert_eq!(GearTab::default(), GearTab::Body);
         assert_eq!(GearTab::from_str_arg("body"), Some(GearTab::Body));
@@ -646,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn curated_swatches_have_expected_counts_and_valid_rgba() {
+    fn curated_swatches_have_expected_counts_valid_rgba_and_localized_keys() {
         assert_eq!(JERSEY_SWATCHES.len(), 10);
         assert_eq!(SHORTS_SWATCHES.len(), 6);
         assert_eq!(HEADGEAR_SWATCHES.len(), 10);
@@ -664,10 +651,17 @@ mod tests {
         ];
         for slice in all_slices {
             for s in *slice {
-                assert!(!s.name_en.is_empty());
-                assert!(!s.name_es.is_empty());
+                for lang in Language::ALL {
+                    assert!(
+                        has_key(lang, s.name_key),
+                        "missing swatch key '{}' in '{}'",
+                        s.name_key,
+                        lang.code()
+                    );
+                    assert!(!s.name(lang).is_empty());
+                }
                 for ch in s.rgba {
-                    assert!((0.0..=1.0).contains(&ch), "invalid channel {ch} in {}", s.name_en);
+                    assert!((0.0..=1.0).contains(&ch), "invalid channel {ch} in {}", s.name_key);
                 }
                 assert!((s.rgba[3] - 1.0).abs() < 1e-6);
             }

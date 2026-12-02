@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod customization;
 pub mod hardware;
+pub mod i18n;
 pub mod lod;
 pub mod physics;
 pub mod renderer;
@@ -247,7 +248,7 @@ impl CadenciaSim {
         } else if let Some(ble) = &self.ble_hw {
             ble.status_text()
         } else {
-            "BLE compiled without `ble` feature".to_owned()
+            crate::i18n::t(self.hud_state.language, "hardware.ble_unavailable").to_owned()
         }
     }
 }
@@ -499,10 +500,7 @@ impl WindowGpuState {
 
         #[cfg(target_arch = "wasm32")]
         if !web_has_webgpu() {
-            return Err(
-                "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
-                    .to_owned(),
-            );
+            return Err(web_3d_view_error());
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -522,8 +520,7 @@ impl WindowGpuState {
                     web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
                         "Failed to create graphics surface: {e}"
                     )));
-                    "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
-                        .to_owned()
+                    web_3d_view_error()
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -544,8 +541,7 @@ impl WindowGpuState {
                     web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
                         "No compatible graphics adapter found: {e}"
                     )));
-                    "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
-                        .to_owned()
+                    web_3d_view_error()
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -566,8 +562,7 @@ impl WindowGpuState {
                     web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
                         "Failed to initialize graphics device: {e}"
                     )));
-                    "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
-                        .to_owned()
+                    web_3d_view_error()
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -1109,6 +1104,11 @@ pub fn run_windowed(initial_level: Option<BiomeId>) {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn web_3d_view_error() -> String {
+    crate::i18n::t(crate::i18n::Language::detect_os(), "web.error_3d_view").to_owned()
+}
+
+#[cfg(target_arch = "wasm32")]
 fn web_has_webgpu() -> bool {
     let Some(win) = web_sys::window() else {
         return false;
@@ -1191,7 +1191,13 @@ pub fn run_web() {
     let event_loop = match EventLoop::new() {
         Ok(el) => el,
         Err(err) => {
-            notify_web_error(&format!("Failed to start browser event loop: {err}"));
+            web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
+                "Failed to start browser event loop: {err}"
+            )));
+            notify_web_error(crate::i18n::t(
+                crate::i18n::Language::detect_os(),
+                "web.error_start",
+            ));
             return;
         }
     };
@@ -1226,7 +1232,13 @@ pub fn run_web() {
             let window = match event_loop.create_window(attrs) {
                 Ok(w) => Arc::new(w),
                 Err(err) => {
-                    notify_web_error(&format!("Failed to attach to canvas element: {err}"));
+                    web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
+                        "Failed to attach to canvas element: {err}"
+                    )));
+                    notify_web_error(crate::i18n::t(
+                        crate::i18n::Language::detect_os(),
+                        "web.error_start",
+                    ));
                     return;
                 }
             };

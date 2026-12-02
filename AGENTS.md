@@ -63,6 +63,7 @@ All AI coding agents and contributors must follow these rules whenever modifying
 | `src/world/riders.rs` | Articulated cyclist + bicycle hierarchy (`build_rider_draw_parts`), `RiderPoseMode::Pedaling` (in-game) and `RiderPoseMode::MenuStopped` (main menu foot-on-ground pose), and AI peloton riders. |
 | `src/physics.rs` | Real-time cycling physics (`step_physics`): gravity, rolling resistance, aerodynamic drag, peloton drafting (`compute_draft_factor`), virtual shifting, cornering lean, and `estimate_cadence_from_power` heuristic when a trainer outputs `0` RPM. |
 | `src/hardware/mod.rs` | Cross-platform BLE Smart Trainer & sensor manager (`FTMS 0x1826`, `CPS 0x1818`, `CSC 0x1816`, `HRS 0x180D`) + `SimulatedHardware` fallback supporting `ERG` and `SIM` grade resistance modes. |
+| `src/i18n.rs` | Key-based localization engine (`Language`, `t`, `parse_lang_file`) backed by compile-time embedded `assets/lang/<lang>.txt` catalogs (`en.txt`, `es.txt`). |
 | `src/ui/mod.rs` | Screen navigation (`AppScreen::MainMenu`, `WorldSelect`, `Settings`, `AvatarEditor`, `InGame`) and stylized `egui` HUD overlay. |
 | `src/renderer/mod.rs` | `LigneClaireRenderer`: WebGPU buffers, pipelines, pre-baked per-sector CSM-size-tiered prop meshes, CPU octree frustum traversal, compute dispatches, CSM shadow passes, G-Buffer pass, outline pass, and TAA pass. |
 
@@ -142,3 +143,7 @@ Every 3D mesh vertex is strictly **24 bytes** (`#[repr(C)]`):
    - Some indoor smart trainers transmit power (`power_w > 0`) but always report `cadence_rpm == 0`. `step_physics` uses `estimate_cadence_from_power(power_w, speed_mps)` whenever `cadence_rpm <= 0.5 && power_w > 5.0` so the cyclist's legs and cranks always animate realistically.
 4. **No Technology or Art-Style Jargon in User-Facing Copy:**
    - Never expose `Ligne Claire`, `Rust`, `WebGPU`, `WASM`, `wgpu`, `navigator.gpu`, or similar technical/art-style terms anywhere in user-facing UI (`src/ui/`), web pages (`index.html`), `<meta name="description">`, loading overlays, settings labels, or error messages. Keep every user-facing string simple, plain-language, and cyclist-focused (e.g. `"Indoor cycling"`, `"Outline Weight"` / `"Grosor de Trazo"`, `"Loading…"` / `"Cargando…"`).
+5. **Key-Based Localization (`assets/lang/<lang>.txt` & `src/i18n.rs`):**
+   - **Never hardcode user-facing text in Rust.** All user-facing UI labels, option titles/subtitles, color swatch names, and user-facing error/status strings must live in `assets/lang/en.txt` and `assets/lang/es.txt` as `key = value` entries and be resolved via `crate::i18n::t(lang, "key")` (or enum/swatch `.label(lang)` / `.subtitle(lang)` / `.name(lang)` helpers).
+   - Every language file in `assets/lang/` must maintain **100% identical key parity** (zero missing keys, zero duplicates, zero empty values), verified by `src/i18n.rs` unit tests.
+   - Because language files are embedded with `include_str!`, all platforms (Windows, Linux, Android, Web) resolve localized strings identically with zero filesystem dependency and O(1) zero-allocation lookups via `OnceLock`.

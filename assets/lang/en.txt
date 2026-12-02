@@ -1,0 +1,242 @@
+# Cadencia — English Localization (en)
+# Format: key = value
+# Rules:
+# - Keep keys 100% identical across all language files in assets/lang/.
+# - Never include technical or art-style jargon in user-facing copy.
+
+# Language
+lang.name = English
+
+# Main Menu & Navigation
+menu.ride = RIDE
+menu.settings = SETTINGS
+menu.gear = GEAR
+menu.back = BACK
+
+# World Select
+world.select_title = SELECT WORLD
+world.ride_world = RIDE WORLD
+world.cerro.subtitle = High Alpine Ridge & Canyon Pass
+world.cerro.stat_distance = 1.8 KM LOOP
+world.cerro.stat_grade = +6.8% MAX GRADE
+world.cerro.stat_surface = ALPINE TARMAC
+world.rambla.subtitle = Sunset Bay Seawall & Colonial Coast
+world.rambla.stat_distance = 2.2 KM LOOP
+world.rambla.stat_grade = +2.4% MAX GRADE
+world.rambla.stat_surface = COASTAL PAVÉ
+world.campo.subtitle = Olive Hills & Countryside Gravel Loop
+world.campo.stat_distance = 1.6 KM LOOP
+world.campo.stat_grade = +4.5% MAX GRADE
+world.campo.stat_surface = COMPACT GRAVEL
+
+# Camera Modes
+camera.main_menu = Main Menu
+camera.gear_editor = Gear Preview
+camera.chase = Chase
+camera.close = Close
+camera.wide = Wide
+camera.side = Side
+camera.first_person = First Person
+camera.chest_pov = Chest POV
+camera.free_orbit = Free Orbit
+camera.turnaround_back = Back
+camera.turnaround_back34 = 3/4 Back
+camera.turnaround_front34 = 3/4 Front
+
+# In-Game HUD
+hud.unit_watts = W
+hud.w_per_kg = W/KG
+hud.w_per_kg_lower = w/kg
+hud.avg = AVG
+hud.rpm = RPM
+hud.speed_unit = KPH
+hud.distance_unit = KM
+hud.elevation_unit = M
+hud.level_short = LVL
+hud.riders_nearby = Riders Nearby
+hud.take_screenshot = Take Screenshot
+hud.settings = Settings
+hud.camera_view = Camera View
+hud.head_unit.power = POWER
+hud.head_unit.heart = HEART
+hud.head_unit.hr_unit = BPM
+
+# In-Game Pause & Trainer Menu
+pause.title = Cadencia Control & Trainer Hub
+pause.active_world = Active World
+pause.end_ride = End Ride / Main Menu
+pause.camera_angle = Camera Angle
+pause.hardware_heading = Hardware & BLE Smart Trainer
+pause.disconnect_ble = Disconnect BLE
+pause.simulator_heading = Trainer Simulator Controls
+pause.power = Power (W)
+pause.cadence = Cadence (RPM)
+pause.heart_rate = Heart Rate (BPM)
+pause.forces = Forces
+pause.forces_drive = Drive
+pause.forces_grav = Grav
+pause.forces_roll = Roll
+pause.forces_aero = Aero
+pause.forces_draft = Draft
+pause.hotkeys = Hotkeys: C Camera · M/Esc Menu · ↑/↓ Watts · ←/→ Gears · F12 Screenshot
+pause.close_menu = Close Menu
+
+# Settings Screen
+settings.window_title = Game & Graphics Settings
+settings.language = Language
+settings.graphics_heading = Graphics & Rendering
+settings.outline_weight = Outline Weight
+settings.scale = Scale
+settings.draw_distance = Scenery & Prop Draw Distance
+settings.meters = Meters
+settings.fov_offset = Camera Field of View Offset
+settings.degrees = Degrees
+settings.shadows = Enable Directional Sun Shadows (2048x2048)
+settings.taa = Enable Temporal Anti-Aliasing (TAA)
+settings.reset_graphics = Reset Graphics Defaults
+settings.trainer_heading = Game & Trainer Hardware
+settings.builtin_simulator = Built-in Simulator
+settings.scan_ble = Scan & Connect BLE
+settings.disconnect = Disconnect
+settings.status = Status
+settings.rider_weight = Rider Weight (kg)
+settings.sim_power = Sim Power (W)
+settings.sim_cadence = Sim Cadence (RPM)
+settings.sim_heart_rate = Sim Heart Rate (BPM)
+settings.virtual_gear = Virtual Gear
+settings.erg_mode = ERG Mode
+settings.live_noise = Live Noise
+settings.erg_target = ERG Target (W)
+settings.back_to_main_menu = Back to Main Menu
+
+# Gear Screen
+gear.tab.body = BODY
+gear.tab.maillot = MAILLOT
+gear.tab.head = HEAD
+gear.tab.bike = BIKE
+gear.body_type = BODY TYPE
+gear.body_build = BODY BUILD
+gear.reset_zero = Reset 0
+gear.build_thin = Thin
+gear.build_thick = Thick
+gear.skin_tone = SKIN TONE
+gear.hair_color = HAIR COLOR
+gear.maillot_design = MAILLOT DESIGN
+gear.primary_color = PRIMARY COLOR
+gear.secondary_color = SECONDARY COLOR
+gear.accent_color = ACCENT COLOR
+gear.bib_shorts = BIB SHORTS
+gear.headwear_style = HEADWEAR STYLE
+gear.main_color = MAIN COLOR
+gear.select_headwear_first = Select headwear first
+gear.disabled = Disabled
+gear.frame_style = FRAME STYLE
+gear.frame_color = FRAME COLOR
+gear.wheel_type = WHEEL TYPE
+gear.randomize = Randomize
+gear.reset_defaults = Reset Defaults
+gear.drag_to_rotate = Drag to rotate 360°
+gear.angle.front34 = 3/4 Front
+gear.angle.side = Side
+gear.angle.back34 = 3/4 Back
+gear.angle.back = Back
+gear.custom_color = Custom
+
+# Customization Options — Body
+body.a = A
+body.b = B
+
+# Customization Options — Bike Frames
+frame.classic_road.label = Classic Road
+frame.classic_road.subtitle = Balanced Road Geometry
+frame.aero_carbon.label = Aero Carbon
+frame.aero_carbon.subtitle = Deep Bladed Aero Tubes
+frame.gravel_adventure.label = Gravel Adventure
+frame.gravel_adventure.subtitle = Endurance & Flared Bars
+frame.vintage_steel.label = Vintage Steel
+frame.vintage_steel.subtitle = Lugged Retro Steel
+
+# Customization Options — Wheels
+wheel.classic_spoked.label = Classic Spoked
+wheel.classic_spoked.subtitle = Alloy Rim · 25mm Road
+wheel.deep_aero.label = Deep Aero
+wheel.deep_aero.subtitle = 60mm Carbon Deep Rim
+wheel.tri_spoke.label = Tri-Spoke
+wheel.tri_spoke.subtitle = 3-Blade Carbon Aero
+wheel.gravel_knobby.label = Gravel Knobby
+wheel.gravel_knobby.subtitle = Tanwall · Knobby Tread
+
+# Customization Options — Maillot Designs
+jersey.classic_panel = Classic Panel
+jersey.breton_stripes = Breton Stripes
+jersey.champion_sash = Champion Sash
+jersey.alpine_chevron = Alpine Chevron
+jersey.polka_dots = Polka Dots
+jersey.vertical_race = Vertical Race
+
+# Customization Options — Headwear
+headgear.aero_helmet.label = Aero Helmet
+headgear.aero_helmet.subtitle = Pro Vented Aero
+headgear.classic_helmet.label = Classic Helmet
+headgear.classic_helmet.subtitle = Endurance Shell
+headgear.cycling_cap.label = Cycling Cap
+headgear.cycling_cap.subtitle = Cotton Casquette
+headgear.time_trial_helmet.label = Time Trial
+headgear.time_trial_helmet.subtitle = Teardrop & Visor
+headgear.none.label = No Headwear
+headgear.none.subtitle = Hair Only · Open Air
+
+# Color Swatches — Jersey, Shorts, Headwear & Frame
+color.steel_blue = Steel Blue
+color.vermilion = Vermilion
+color.maillot_ochre = Maillot Ochre
+color.cream_ivory = Cream Ivory
+color.alpine_pine = Alpine Pine
+color.midnight_navy = Midnight Navy
+color.terracotta = Terracotta
+color.coastal_teal = Coastal Teal
+color.ink_charcoal = Ink Charcoal
+color.bordeaux = Bordeaux
+color.marine_navy = Marine Navy
+color.espresso = Espresso
+color.slate_graphite = Slate Graphite
+color.forest_olive = Forest Olive
+color.burgundy = Burgundy
+color.slate_grey = Slate Grey
+color.crimson = Crimson
+color.chalk_white = Chalk White
+color.tour_ochre = Tour Ochre
+color.matte_ink = Matte Ink
+color.racing_green = Racing Green
+color.celeste = Celeste
+color.slate_blue = Slate Blue
+color.celeste_mint = Celeste Mint
+color.corsa_red = Corsa Red
+color.british_green = British Green
+color.champagne = Champagne
+color.raw_carbon = Raw Carbon
+color.pearl_ivory = Pearl Ivory
+color.cobalt = Cobalt
+color.burnt_copper = Burnt Copper
+color.vintage_plum = Vintage Plum
+
+# Color Swatches — Skin Tones
+color.skin.fair_porcelain = Fair Porcelain
+color.skin.warm_peach = Warm Peach
+color.skin.golden_olive = Golden Olive
+color.skin.sunlit_tan = Sunlit Tan
+color.skin.warm_chestnut = Warm Chestnut
+color.skin.rich_espresso = Rich Espresso
+
+# Color Swatches — Hair Colors
+color.hair.ink_black = Ink Black
+color.hair.dark_espresso = Dark Espresso
+color.hair.chestnut = Chestnut
+color.hair.copper_auburn = Copper Auburn
+color.hair.golden_blonde = Golden Blonde
+color.hair.silver_slate = Silver Slate
+
+# Hardware & Web Messages
+hardware.ble_unavailable = Bluetooth unavailable in this build
+web.error_3d_view = This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled.
+web.error_start = Could not start Cadencia in this browser. Please reload the page and try again.
