@@ -15,15 +15,15 @@ impl BodyType {
 
     pub fn label_en(self) -> &'static str {
         match self {
-            Self::Female => "Body Type A",
-            Self::Male => "Body Type B",
+            Self::Female => "A",
+            Self::Male => "B",
         }
     }
 
     pub fn label_es(self) -> &'static str {
         match self {
-            Self::Female => "Tipo A",
-            Self::Male => "Tipo B",
+            Self::Female => "A",
+            Self::Male => "B",
         }
     }
 
@@ -579,6 +579,10 @@ mod tests {
             assert!(!b.label_en().is_empty());
             assert!(!b.label_es().is_empty());
         }
+        assert_eq!(BodyType::Female.label_en(), "A");
+        assert_eq!(BodyType::Female.label_es(), "A");
+        assert_eq!(BodyType::Male.label_en(), "B");
+        assert_eq!(BodyType::Male.label_es(), "B");
         assert_eq!(BodyType::from_str_arg("female"), Some(BodyType::Female));
         assert_eq!(BodyType::from_str_arg("A"), Some(BodyType::Female));
         assert_eq!(BodyType::from_str_arg("male"), Some(BodyType::Male));

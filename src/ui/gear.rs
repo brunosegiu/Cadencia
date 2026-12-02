@@ -1148,7 +1148,7 @@ fn draw_body_tab(
     draw_section_header(ui, tr(lang, "BODY TYPE", "TIPO DE CUERPO"), None, scale);
     ui.add_space(4.0 * scale);
 
-    // 2 crisp selectable cards: Female (A) and Male (B)
+    // 2 crisp selectable cards: A and B
     let avail_w = ui.available_width();
     let gap = 10.0 * scale;
     let card_w = (avail_w - gap) * 0.5;
@@ -1177,9 +1177,9 @@ fn draw_body_tab(
             hair_c,
             jersey_c,
         );
-        let label = match bt {
-            BodyType::Female => tr(lang, "Female (A)", "Femenino (A)"),
-            BodyType::Male => tr(lang, "Male (B)", "Masculino (B)"),
+        let label = match lang {
+            Language::English => bt.label_en(),
+            Language::Spanish => bt.label_es(),
         };
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 16.0 * scale),
