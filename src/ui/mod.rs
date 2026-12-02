@@ -11,133 +11,13 @@ use egui::{
 use crate::customization::GearTab;
 use crate::hardware::simulator::SimulatedHardware;
 use crate::hardware::TelemetrySample;
+use crate::i18n::t;
 use crate::physics::RiderPhysicsState;
 use crate::renderer::{CameraMode, GraphicsSettings};
 use crate::world::riders::{AiRider, RiderProfile};
 use crate::world::{BiomeId, RouteSpline};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Language {
-    English,
-    Spanish,
-}
-
-impl Language {
-    pub const ALL: [Language; 2] = [Language::English, Language::Spanish];
-
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Language::English => "English",
-            Language::Spanish => "Español",
-        }
-    }
-
-    pub fn from_locale_tag(tag: &str) -> Option<Self> {
-        let lower = tag.trim().to_ascii_lowercase();
-        if lower.is_empty() {
-            return None;
-        }
-        let primary = lower
-            .split(['-', '_', '.', '@', ','])
-            .next()
-            .unwrap_or(lower.as_str());
-        match primary {
-            "es" | "spa" | "spanish" | "espanol" | "español" => Some(Language::Spanish),
-            "en" | "eng" | "english" => Some(Language::English),
-            _ => None,
-        }
-    }
-
-    /// Queries the user's preferred language from the operating system / browser runtime.
-    /// Defaults to `Language::English` if the OS locale is neither Spanish nor English.
-    pub fn detect_os() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            for var in ["CADENCIA_LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"] {
-                if let Ok(val) = std::env::var(var) {
-                    if let Some(lang) = Self::from_locale_tag(&val) {
-                        return lang;
-                    }
-                }
-            }
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            #[link(name = "kernel32")]
-            extern "system" {
-                fn GetUserDefaultUILanguage() -> u16;
-            }
-            // Win32 PRIMARYLANGID is the low 10 bits of LANGID:
-            // 0x0A = LANG_SPANISH, 0x09 = LANG_ENGLISH
-            let lang_id = unsafe { GetUserDefaultUILanguage() };
-            let primary_lang = lang_id & 0x03FF;
-            if primary_lang == 0x0A {
-                return Language::Spanish;
-            }
-            if primary_lang == 0x09 {
-                return Language::English;
-            }
-        }
-
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        {
-            use std::ffi::c_void;
-            #[link(name = "CoreFoundation", kind = "framework")]
-            extern "C" {
-                fn CFLocaleCopyCurrent() -> *const c_void;
-                fn CFLocaleGetIdentifier(locale: *const c_void) -> *const c_void;
-                fn CFStringGetCString(
-                    the_string: *const c_void,
-                    buffer: *mut u8,
-                    buffer_size: isize,
-                    encoding: u32,
-                ) -> u8;
-                fn CFRelease(cf: *const c_void);
-            }
-            const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-            unsafe {
-                let locale = CFLocaleCopyCurrent();
-                if !locale.is_null() {
-                    let ident = CFLocaleGetIdentifier(locale);
-                    let mut buf = [0u8; 64];
-                    let ok = if !ident.is_null() {
-                        CFStringGetCString(
-                            ident,
-                            buf.as_mut_ptr(),
-                            buf.len() as isize,
-                            K_CF_STRING_ENCODING_UTF8,
-                        ) != 0
-                    } else {
-                        false
-                    };
-                    CFRelease(locale);
-                    if ok {
-                        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-                        if let Ok(s) = std::str::from_utf8(&buf[..len]) {
-                            if let Some(lang) = Self::from_locale_tag(s) {
-                                return lang;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            if let Some(win) = web_sys::window() {
-                if let Some(tag) = win.navigator().language() {
-                    if let Some(lang) = Self::from_locale_tag(&tag) {
-                        return lang;
-                    }
-                }
-            }
-        }
-
-        Language::English
-    }
-}
+pub use crate::i18n::Language;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppScreen {
@@ -202,21 +82,11 @@ impl Default for HudState {
     }
 }
 
-pub(super) fn tr<'a>(lang: Language, en: &'a str, es: &'a str) -> &'a str {
-    match lang {
-        Language::English => en,
-        Language::Spanish => es,
-    }
-}
-
 fn biome_subtitle_localized(biome: BiomeId, lang: Language) -> &'static str {
-    match (biome, lang) {
-        (BiomeId::MountainClimb, Language::English) => "High Alpine Ridge & Canyon Pass",
-        (BiomeId::MountainClimb, Language::Spanish) => "Cumbre Alpina y Paso del Cañón",
-        (BiomeId::CoastalPromenade, Language::English) => "Sunset Bay Seawall & Colonial Coast",
-        (BiomeId::CoastalPromenade, Language::Spanish) => "Bahía al Atardecer y Costa Colonial",
-        (BiomeId::RollingRuralGravel, Language::English) => "Olive Hills & Countryside Gravel Loop",
-        (BiomeId::RollingRuralGravel, Language::Spanish) => "Colinas y Circuito Rural de Balastro",
+    match biome {
+        BiomeId::MountainClimb => t(lang, "world.cerro.subtitle"),
+        BiomeId::CoastalPromenade => t(lang, "world.rambla.subtitle"),
+        BiomeId::RollingRuralGravel => t(lang, "world.campo.subtitle"),
     }
 }
 
@@ -224,54 +94,39 @@ fn biome_stats_localized(
     biome: BiomeId,
     lang: Language,
 ) -> (&'static str, &'static str, &'static str) {
-    match (biome, lang) {
-        (BiomeId::MountainClimb, Language::English) => {
-            ("1.8 KM LOOP", "+6.8% MAX GRADE", "ALPINE TARMAC")
-        }
-        (BiomeId::MountainClimb, Language::Spanish) => {
-            ("CIRCUITO 1.8 KM", "+6.8% PEND. MÁX", "ASFALTO ALPINO")
-        }
-        (BiomeId::CoastalPromenade, Language::English) => {
-            ("2.2 KM LOOP", "+2.4% MAX GRADE", "COASTAL PAVÉ")
-        }
-        (BiomeId::CoastalPromenade, Language::Spanish) => {
-            ("CIRCUITO 2.2 KM", "+2.4% PEND. MÁX", "PAVÉ COSTERO")
-        }
-        (BiomeId::RollingRuralGravel, Language::English) => {
-            ("1.6 KM LOOP", "+4.5% MAX GRADE", "COMPACT GRAVEL")
-        }
-        (BiomeId::RollingRuralGravel, Language::Spanish) => {
-            ("CIRCUITO 1.6 KM", "+4.5% PEND. MÁX", "BALASTRO RURAL")
-        }
+    match biome {
+        BiomeId::MountainClimb => (
+            t(lang, "world.cerro.stat_distance"),
+            t(lang, "world.cerro.stat_grade"),
+            t(lang, "world.cerro.stat_surface"),
+        ),
+        BiomeId::CoastalPromenade => (
+            t(lang, "world.rambla.stat_distance"),
+            t(lang, "world.rambla.stat_grade"),
+            t(lang, "world.rambla.stat_surface"),
+        ),
+        BiomeId::RollingRuralGravel => (
+            t(lang, "world.campo.stat_distance"),
+            t(lang, "world.campo.stat_grade"),
+            t(lang, "world.campo.stat_surface"),
+        ),
     }
 }
 
 fn camera_name_localized(cam: CameraMode, lang: Language) -> &'static str {
-    match (cam, lang) {
-        (CameraMode::MainMenu, Language::English) => "Main Menu",
-        (CameraMode::MainMenu, Language::Spanish) => "Menú Principal",
-        (CameraMode::GearEditor, Language::English) => "Gear Preview",
-        (CameraMode::GearEditor, Language::Spanish) => "Vista de Equipo",
-        (CameraMode::Chase, Language::English) => "Chase",
-        (CameraMode::Chase, Language::Spanish) => "Persecución",
-        (CameraMode::Close, Language::English) => "Close",
-        (CameraMode::Close, Language::Spanish) => "Cercana",
-        (CameraMode::Wide, Language::English) => "Wide",
-        (CameraMode::Wide, Language::Spanish) => "Amplia",
-        (CameraMode::Side, Language::English) => "Side",
-        (CameraMode::Side, Language::Spanish) => "Lateral",
-        (CameraMode::FirstPerson, Language::English) => "First Person",
-        (CameraMode::FirstPerson, Language::Spanish) => "Primera Persona",
-        (CameraMode::ChestPov, Language::English) => "Chest POV",
-        (CameraMode::ChestPov, Language::Spanish) => "POV Pecho",
-        (CameraMode::FreeOrbit, Language::English) => "Free Orbit",
-        (CameraMode::FreeOrbit, Language::Spanish) => "Órbita Libre",
-        (CameraMode::TurnaroundBack, Language::English) => "Back",
-        (CameraMode::TurnaroundBack, Language::Spanish) => "Trasera",
-        (CameraMode::TurnaroundBack34, Language::English) => "3/4 Back",
-        (CameraMode::TurnaroundBack34, Language::Spanish) => "3/4 Trasera",
-        (CameraMode::TurnaroundFront34, Language::English) => "3/4 Front",
-        (CameraMode::TurnaroundFront34, Language::Spanish) => "3/4 Frontal",
+    match cam {
+        CameraMode::MainMenu => t(lang, "camera.main_menu"),
+        CameraMode::GearEditor => t(lang, "camera.gear_editor"),
+        CameraMode::Chase => t(lang, "camera.chase"),
+        CameraMode::Close => t(lang, "camera.close"),
+        CameraMode::Wide => t(lang, "camera.wide"),
+        CameraMode::Side => t(lang, "camera.side"),
+        CameraMode::FirstPerson => t(lang, "camera.first_person"),
+        CameraMode::ChestPov => t(lang, "camera.chest_pov"),
+        CameraMode::FreeOrbit => t(lang, "camera.free_orbit"),
+        CameraMode::TurnaroundBack => t(lang, "camera.turnaround_back"),
+        CameraMode::TurnaroundBack34 => t(lang, "camera.turnaround_back34"),
+        CameraMode::TurnaroundFront34 => t(lang, "camera.turnaround_front34"),
     }
 }
 
@@ -548,10 +403,11 @@ pub fn draw_hud(
                 FontId::new(29.0, FontFamily::Proportional),
                 Color32::WHITE,
             );
+            let lang = hud_state.language;
             p.text(
                 Pos2::new(card_rect.min.x + 132.0, card_rect.min.y + 30.0),
                 Align2::LEFT_CENTER,
-                "W",
+                t(lang, "hud.unit_watts"),
                 FontId::new(17.0, FontFamily::Proportional),
                 Color32::from_rgb(218, 226, 232),
             );
@@ -574,14 +430,13 @@ pub fn draw_hud(
             }
 
             // Metrics: W/KG, AVG, RPM (heart rate removed)
-            let lang = hud_state.language;
             let wkg = telemetry.power_w / sim.rider_weight_kg.max(35.0);
             let avg_w = physics.avg_power_w.round() as i32;
             let cad = telemetry.cadence_rpm.round() as i32;
             let cells = [
-                (0, 0, format!("{wkg:.1}"), "W/KG"),
-                (1, 0, format!("{avg_w}"), tr(lang, "AVG", "PROM")),
-                (0, 1, format!("{cad}"), "RPM"),
+                (0, 0, format!("{wkg:.1}"), t(lang, "hud.w_per_kg")),
+                (1, 0, format!("{avg_w}"), t(lang, "hud.avg")),
+                (0, 1, format!("{cad}"), t(lang, "hud.rpm")),
             ];
             for (cx_i, cy_i, val, lbl) in cells {
                 let bx = card_rect.min.x + 18.0 + cx_i as f32 * 82.0;
@@ -662,9 +517,9 @@ pub fn draw_hud(
             let y_top = rect.min.y + 20.0;
             let lang = hud_state.language;
             let metrics = [
-                (rect.min.x + 52.0, format!("{kph:.1}"), tr(lang, "KPH", "KM/H")),
-                (rect.min.x + 138.0, format!("{km:.1}"), "KM"),
-                (rect.min.x + 212.0, format!("{elev_gain}"), "M"),
+                (rect.min.x + 52.0, format!("{kph:.1}"), t(lang, "hud.speed_unit")),
+                (rect.min.x + 138.0, format!("{km:.1}"), t(lang, "hud.distance_unit")),
+                (rect.min.x + 212.0, format!("{elev_gain}"), t(lang, "hud.elevation_unit")),
                 (rect.min.x + 310.0, format!("{hrs}:{mins:02}:{secs:02}"), ""),
             ];
             for (mx, val, unit) in metrics {
@@ -874,7 +729,7 @@ pub fn draw_hud(
             p.text(
                 Pos2::new(prof_rect.min.x + 56.0, prof_rect.min.y + 31.0),
                 Align2::LEFT_CENTER,
-                format!("{} {}", tr(hud_state.language, "LVL", "NVL"), player_profile.level),
+                format!("{} {}", t(hud_state.language, "hud.level_short"), player_profile.level),
                 FontId::new(10.5, FontFamily::Proportional),
                 Color32::from_rgb(212, 198, 178),
             );
@@ -957,7 +812,7 @@ pub fn draw_hud(
             p.text(
                 hdr.center(),
                 Align2::CENTER_CENTER,
-                tr(hud_state.language, "Riders Nearby", "Ciclistas Cercanos"),
+                t(hud_state.language, "hud.riders_nearby"),
                 FontId::new(13.0, FontFamily::Proportional),
                 ink,
             );
@@ -998,7 +853,7 @@ pub fn draw_hud(
                 p.text(
                     Pos2::new(row_rect.min.x + 44.0, row_rect.min.y + 26.0),
                     Align2::LEFT_CENTER,
-                    format!("{wkg_val:.1} w/kg"),
+                    format!("{wkg_val:.1} {}", t(hud_state.language, "hud.w_per_kg_lower")),
                     FontId::new(10.0, FontFamily::Proportional),
                     Color32::from_rgb(218, 210, 200),
                 );
@@ -1074,13 +929,13 @@ pub fn draw_hud(
                             was_tapped(ui, &resp)
                         };
                         let lang = hud_state.language;
-                        if draw_action(ui, 0, tr(lang, "Take Screenshot", "Capturar Pantalla")) {
+                        if draw_action(ui, 0, t(lang, "hud.take_screenshot")) {
                             actions.request_screenshot = true;
                         }
-                        if draw_action(ui, 1, tr(lang, "Settings", "Ajustes")) {
+                        if draw_action(ui, 1, t(lang, "hud.settings")) {
                             hud_state.menu_open = !hud_state.menu_open;
                         }
-                        if draw_action(ui, 2, tr(lang, "Camera View", "Vista de Cámara")) {
+                        if draw_action(ui, 2, t(lang, "hud.camera_view")) {
                             actions.cycle_camera = Some(camera_mode.next());
                         }
                     });
@@ -1090,11 +945,8 @@ pub fn draw_hud(
     // 7. INTERACTIVE ACTION MENU / SIMULATOR / BLE DRAWER (no on-the-fly world switching)
     if hud_state.menu_open {
         let lang = hud_state.language;
-        egui::Window::new(tr(
-            lang,
-            "Cadencia Control & Trainer Hub",
-            "Centro de Control y Rodillo Cadencia",
-        ))
+        egui::Window::new(t(lang, "pause.title"))
+            .id(egui::Id::unique("cadencia_pause_window"))
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .collapsible(false)
             .resizable(false)
@@ -1104,16 +956,13 @@ pub fn draw_hud(
                     ui.label(
                         egui::RichText::new(format!(
                             "{}: {}",
-                            tr(lang, "Active World", "Mundo Activo"),
+                            t(lang, "pause.active_world"),
                             biome.name()
                         ))
                         .strong(),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(tr(lang, "End Ride / Main Menu", "Terminar / Menú Principal"))
-                            .clicked()
-                        {
+                        if ui.button(t(lang, "pause.end_ride")).clicked() {
                             hud_state.menu_open = false;
                             actions.navigate_to = Some(AppScreen::MainMenu);
                         }
@@ -1122,7 +971,7 @@ pub fn draw_hud(
 
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tr(lang, "Language", "Idioma")).strong());
+                    ui.label(egui::RichText::new(t(lang, "settings.language")).strong());
                     for l in Language::ALL {
                         if ui
                             .selectable_label(hud_state.language == l, l.display_name())
@@ -1135,7 +984,7 @@ pub fn draw_hud(
 
                 let lang = hud_state.language;
                 ui.separator();
-                ui.label(egui::RichText::new(tr(lang, "Camera Angle", "Ángulo de Cámara")).strong());
+                ui.label(egui::RichText::new(t(lang, "pause.camera_angle")).strong());
                 ui.horizontal_wrapped(|ui| {
                     for cam in [
                         CameraMode::Chase,
@@ -1155,66 +1004,45 @@ pub fn draw_hud(
                 });
 
                 ui.separator();
-                ui.label(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Hardware & BLE Smart Trainer",
-                        "Hardware y Rodillo Inteligente BLE",
-                    ))
-                    .strong(),
-                );
+                ui.label(egui::RichText::new(t(lang, "pause.hardware_heading")).strong());
                 ui.horizontal(|ui| {
                     if ui
-                        .selectable_label(using_sim, tr(lang, "Built-in Simulator", "Simulador Integrado"))
+                        .selectable_label(using_sim, t(lang, "settings.builtin_simulator"))
                         .clicked()
                     {
                         actions.use_simulator = true;
                     }
-                    if ui
-                        .button(tr(lang, "Scan & Connect BLE", "Buscar y Conectar BLE"))
-                        .clicked()
-                    {
+                    if ui.button(t(lang, "settings.scan_ble")).clicked() {
                         actions.start_ble_scan = true;
                     }
-                    if !using_sim
-                        && ui
-                            .button(tr(lang, "Disconnect BLE", "Desconectar BLE"))
-                            .clicked()
-                    {
+                    if !using_sim && ui.button(t(lang, "pause.disconnect_ble")).clicked() {
                         actions.disconnect_ble = true;
                     }
                 });
-                ui.small(format!("{}: {ble_status}", tr(lang, "Status", "Estado")));
+                ui.small(format!("{}: {ble_status}", t(lang, "settings.status")));
 
                 ui.separator();
-                ui.label(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Trainer Simulator Controls",
-                        "Controles del Simulador",
-                    ))
-                    .strong(),
-                );
+                ui.label(egui::RichText::new(t(lang, "pause.simulator_heading")).strong());
                 ui.add(
                     egui::Slider::new(&mut sim.target_power_w, 0.0..=600.0)
-                        .text(tr(lang, "Power (W)", "Potencia (W)")),
+                        .text(t(lang, "pause.power")),
                 );
                 ui.add(
                     egui::Slider::new(&mut sim.target_cadence_rpm, 0.0..=130.0)
-                        .text(tr(lang, "Cadencia (RPM)", "Cadencia (RPM)")),
+                        .text(t(lang, "pause.cadence")),
                 );
                 ui.add(
                     egui::Slider::new(&mut sim.target_hr_bpm, 75.0..=195.0)
-                        .text(tr(lang, "Heart Rate (BPM)", "Pulso (PPM)")),
+                        .text(t(lang, "pause.heart_rate")),
                 );
                 ui.add(
                     egui::Slider::new(&mut sim.rider_weight_kg, 45.0..=115.0)
-                        .text(tr(lang, "Rider Weight (kg)", "Peso del Ciclista (kg)")),
+                        .text(t(lang, "settings.rider_weight")),
                 );
                 ui.horizontal(|ui| {
                     ui.label(format!(
                         "{}: {}",
-                        tr(lang, "Virtual Gear", "Marcha Virtual"),
+                        t(lang, "settings.virtual_gear"),
                         sim.gear
                     ));
                     if ui.button(" - ").clicked() {
@@ -1223,15 +1051,15 @@ pub fn draw_hud(
                     if ui.button(" + ").clicked() {
                         sim.shift_gear(1);
                     }
-                    ui.checkbox(&mut sim.erg_mode, tr(lang, "ERG Mode", "Modo ERG"));
-                    ui.checkbox(&mut sim.micro_variation, tr(lang, "Live Noise", "Variación Real"));
+                    ui.checkbox(&mut sim.erg_mode, t(lang, "settings.erg_mode"));
+                    ui.checkbox(&mut sim.micro_variation, t(lang, "settings.live_noise"));
                 });
                 if sim.erg_mode {
                     let mut erg_w = sim.erg_target_w as f32;
                     if ui
                         .add(
                             egui::Slider::new(&mut erg_w, 60.0..=500.0)
-                                .text(tr(lang, "ERG Target (W)", "Objetivo ERG (W)")),
+                                .text(t(lang, "settings.erg_target")),
                         )
                         .changed()
                     {
@@ -1242,20 +1070,21 @@ pub fn draw_hud(
                 ui.separator();
                 let f = &physics.last_forces;
                 ui.small(format!(
-                    "{}: Drive {:.0}N | Grav {:.0}N | Roll {:.1}N | Aero {:.0}N | Draft {:.0}%",
-                    tr(lang, "Forces", "Fuerzas"),
+                    "{}: {} {:.0}N | {} {:.0}N | {} {:.1}N | {} {:.0}N | {} {:.0}%",
+                    t(lang, "pause.forces"),
+                    t(lang, "pause.forces_drive"),
                     f.f_drive_n,
+                    t(lang, "pause.forces_grav"),
                     f.f_gravity_n,
+                    t(lang, "pause.forces_roll"),
                     f.f_rolling_n,
+                    t(lang, "pause.forces_aero"),
                     f.f_aero_n,
+                    t(lang, "pause.forces_draft"),
                     physics.draft_factor * 100.0
                 ));
-                ui.small(tr(
-                    lang,
-                    "Hotkeys: C Camera · M/Esc Menu · ↑/↓ Watts · ←/→ Gears · F12 Screenshot",
-                    "Atajos: C Cámara · M/Esc Menú · ↑/↓ Vatios · ←/→ Marchas · F12 Captura",
-                ));
-                if ui.button(tr(lang, "Close Menu", "Cerrar Menú")).clicked() {
+                ui.small(t(lang, "pause.hotkeys"));
+                if ui.button(t(lang, "pause.close_menu")).clicked() {
                     hud_state.menu_open = false;
                 }
             });
@@ -1560,7 +1389,7 @@ fn draw_main_menu(ctx: &egui::Context, lang: Language) -> HudActions {
             draw_double_outlined_title(
                 &p,
                 ride_rect.center() + Vec2::new(0.0, 2.0 * scale_y),
-                tr(lang, "RIDE", "RODAR"),
+                t(lang, "menu.ride"),
                 ride_font_sz,
                 Color32::from_rgb(36, 36, 30),
                 Color32::from_rgb(245, 242, 234),
@@ -1578,7 +1407,7 @@ fn draw_main_menu(ctx: &egui::Context, lang: Language) -> HudActions {
                 &p,
                 Pos2::new(settings_rect.center().x, settings_rect.min.y + 68.0 * scale_y),
                 Align2::CENTER_CENTER,
-                tr(lang, "SETTINGS", "AJUSTES"),
+                t(lang, "menu.settings"),
                 FontId::new(31.0 * scale, FontFamily::Proportional),
                 Color32::from_rgb(244, 240, 232),
                 Color32::from_rgb(22, 20, 16),
@@ -1596,7 +1425,7 @@ fn draw_main_menu(ctx: &egui::Context, lang: Language) -> HudActions {
                 &p,
                 Pos2::new(gear_rect.center().x, gear_rect.min.y + 68.0 * scale_y),
                 Align2::CENTER_CENTER,
-                tr(lang, "GEAR", "EQUIPO"),
+                t(lang, "menu.gear"),
                 FontId::new(31.0 * scale, FontFamily::Proportional),
                 Color32::from_rgb(244, 240, 232),
                 Color32::from_rgb(22, 20, 16),
@@ -1626,7 +1455,7 @@ pub(super) fn draw_back_pill(ui: &mut Ui, pos: Pos2, scale: f32, lang: Language)
         &p,
         rect.center(),
         Align2::CENTER_CENTER,
-        tr(lang, "BACK", "ATRÁS"),
+        t(lang, "menu.back"),
         FontId::new(21.0 * scale, FontFamily::Proportional),
         Color32::from_rgb(244, 240, 232),
         Color32::from_rgb(22, 20, 16),
@@ -1755,7 +1584,7 @@ fn draw_world_select(ctx: &egui::Context, lang: Language) -> HudActions {
             draw_double_outlined_title(
                 &p,
                 Pos2::new(w * 0.5, 62.0 * scale_y),
-                tr(lang, "SELECT WORLD", "ELEGIR MUNDO"),
+                t(lang, "world.select_title"),
                 52.0 * scale,
                 Color32::from_rgb(36, 36, 30),
                 Color32::from_rgb(245, 242, 234),
@@ -1904,7 +1733,7 @@ fn draw_world_select(ctx: &egui::Context, lang: Language) -> HudActions {
                     &p,
                     btn_rect.center(),
                     Align2::CENTER_CENTER,
-                    tr(lang, "RIDE WORLD", "RODAR MUNDO"),
+                    t(lang, "world.ride_world"),
                     FontId::new(21.0 * scale, FontFamily::Proportional),
                     Color32::WHITE,
                     Color32::from_rgb(22, 18, 14),
@@ -1950,7 +1779,7 @@ fn draw_settings_screen(
             draw_double_outlined_title(
                 &p,
                 Pos2::new(w * 0.5, 62.0 * scale_y),
-                tr(lang, "SETTINGS", "AJUSTES"),
+                t(lang, "menu.settings"),
                 52.0 * scale,
                 Color32::from_rgb(36, 36, 30),
                 Color32::from_rgb(245, 242, 234),
@@ -1958,7 +1787,8 @@ fn draw_settings_screen(
             );
         });
 
-    egui::Window::new("Game & Graphics Settings")
+    egui::Window::new(t(lang, "settings.window_title"))
+        .id(egui::Id::unique("cadencia_settings_window"))
         .anchor(Align2::CENTER_CENTER, Vec2::new(0.0, 20.0 * scale_y))
         .collapsible(false)
         .resizable(false)
@@ -1975,7 +1805,7 @@ fn draw_settings_screen(
             // Language selector bar at top of Settings window
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new(format!("{}:", tr(hud_state.language, "Language", "Idioma")))
+                    egui::RichText::new(format!("{}:", t(hud_state.language, "settings.language")))
                         .color(Color32::WHITE)
                         .strong(),
                 );
@@ -1997,133 +1827,93 @@ fn draw_settings_screen(
             ui.columns(2, |cols| {
                 // Column 0: Graphics Settings
                 cols[0].heading(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Graphics & Rendering",
-                        "Gráficos y Renderizado",
-                    ))
-                    .color(Color32::WHITE)
-                    .strong(),
+                    egui::RichText::new(t(lang, "settings.graphics_heading"))
+                        .color(Color32::WHITE)
+                        .strong(),
                 );
                 cols[0].add_space(10.0);
                 cols[0].label(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Outline Weight",
-                        "Grosor de Trazo",
-                    ))
-                    .color(Color32::from_rgb(224, 218, 206)),
+                    egui::RichText::new(t(lang, "settings.outline_weight"))
+                        .color(Color32::from_rgb(224, 218, 206)),
                 );
                 cols[0].add(
                     egui::Slider::new(&mut graphics.outline_scale, 0.25..=1.75)
-                        .text(tr(lang, "Scale", "Escala")),
+                        .text(t(lang, "settings.scale")),
                 );
                 cols[0].add_space(8.0);
                 cols[0].label(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Scenery & Prop Draw Distance",
-                        "Distancia de Dibujo del Paisaje",
-                    ))
-                    .color(Color32::from_rgb(224, 218, 206)),
+                    egui::RichText::new(t(lang, "settings.draw_distance"))
+                        .color(Color32::from_rgb(224, 218, 206)),
                 );
                 cols[0].add(
                     egui::Slider::new(&mut graphics.prop_draw_distance_m, 250.0..=900.0)
-                        .text(tr(lang, "Meters", "Metros")),
+                        .text(t(lang, "settings.meters")),
                 );
                 cols[0].add_space(8.0);
                 cols[0].label(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Camera Field of View Offset",
-                        "Ajuste de Campo de Visión (FOV)",
-                    ))
-                    .color(Color32::from_rgb(224, 218, 206)),
+                    egui::RichText::new(t(lang, "settings.fov_offset"))
+                        .color(Color32::from_rgb(224, 218, 206)),
                 );
                 cols[0].add(
                     egui::Slider::new(&mut graphics.fov_offset_deg, -10.0..=10.0)
-                        .text(tr(lang, "Degrees", "Grados")),
+                        .text(t(lang, "settings.degrees")),
                 );
                 cols[0].add_space(10.0);
-                cols[0].checkbox(
-                    &mut graphics.shadows_enabled,
-                    tr(
-                        lang,
-                        "Enable Directional Sun Shadows (2048x2048)",
-                        "Activar Sombras Solares (2048x2048)",
-                    ),
-                );
+                cols[0].checkbox(&mut graphics.shadows_enabled, t(lang, "settings.shadows"));
                 cols[0].add_space(6.0);
-                cols[0].checkbox(
-                    &mut graphics.taa_enabled,
-                    tr(
-                        lang,
-                        "Enable Temporal Anti-Aliasing (TAA)",
-                        "Activar Suavizado Temporal (TAA)",
-                    ),
-                );
+                cols[0].checkbox(&mut graphics.taa_enabled, t(lang, "settings.taa"));
                 cols[0].add_space(14.0);
-                if cols[0]
-                    .button(tr(lang, "Reset Graphics Defaults", "Restablecer Gráficos"))
-                    .clicked()
-                {
+                if cols[0].button(t(lang, "settings.reset_graphics")).clicked() {
                     *graphics = GraphicsSettings::default();
                 }
 
                 // Column 1: Game & Smart Trainer Settings
                 cols[1].heading(
-                    egui::RichText::new(tr(
-                        lang,
-                        "Game & Trainer Hardware",
-                        "Juego y Rodillo Inteligente",
-                    ))
-                    .color(Color32::WHITE)
-                    .strong(),
+                    egui::RichText::new(t(lang, "settings.trainer_heading"))
+                        .color(Color32::WHITE)
+                        .strong(),
                 );
                 cols[1].add_space(10.0);
                 cols[1].horizontal(|ui| {
                     if ui
-                        .selectable_label(using_sim, tr(lang, "Built-in Simulator", "Simulador Integrado"))
+                        .selectable_label(using_sim, t(lang, "settings.builtin_simulator"))
                         .clicked()
                     {
                         actions.use_simulator = true;
                     }
-                    if ui
-                        .button(tr(lang, "Scan & Connect BLE", "Buscar y Conectar BLE"))
-                        .clicked()
-                    {
+                    if ui.button(t(lang, "settings.scan_ble")).clicked() {
                         actions.start_ble_scan = true;
                     }
-                    if !using_sim && ui.button(tr(lang, "Disconnect", "Desconectar")).clicked() {
+                    if !using_sim && ui.button(t(lang, "settings.disconnect")).clicked() {
                         actions.disconnect_ble = true;
                     }
                 });
                 cols[1].small(
-                    egui::RichText::new(format!("{}: {ble_status}", tr(lang, "Status", "Estado")))
+                    egui::RichText::new(format!("{}: {ble_status}", t(lang, "settings.status")))
                         .color(Color32::from_rgb(200, 196, 184)),
                 );
                 cols[1].add_space(10.0);
                 cols[1].add(
                     egui::Slider::new(&mut sim.rider_weight_kg, 45.0..=115.0)
-                        .text(tr(lang, "Rider Weight (kg)", "Peso del Ciclista (kg)")),
+                        .text(t(lang, "settings.rider_weight")),
                 );
                 cols[1].add(
                     egui::Slider::new(&mut sim.target_power_w, 0.0..=600.0)
-                        .text(tr(lang, "Sim Power (W)", "Potencia Sim (W)")),
+                        .text(t(lang, "settings.sim_power")),
                 );
                 cols[1].add(
                     egui::Slider::new(&mut sim.target_cadence_rpm, 0.0..=130.0)
-                        .text(tr(lang, "Sim Cadencia (RPM)", "Cadencia Sim (RPM)")),
+                        .text(t(lang, "settings.sim_cadence")),
                 );
                 cols[1].add(
                     egui::Slider::new(&mut sim.target_hr_bpm, 75.0..=195.0)
-                        .text(tr(lang, "Sim Heart Rate (BPM)", "Pulso Sim (PPM)")),
+                        .text(t(lang, "settings.sim_heart_rate")),
                 );
                 cols[1].add_space(6.0);
                 cols[1].horizontal(|ui| {
                     ui.label(format!(
                         "{}: {}",
-                        tr(lang, "Virtual Gear", "Marcha Virtual"),
+                        t(lang, "settings.virtual_gear"),
                         sim.gear
                     ));
                     if ui.button(" - ").clicked() {
@@ -2132,15 +1922,15 @@ fn draw_settings_screen(
                     if ui.button(" + ").clicked() {
                         sim.shift_gear(1);
                     }
-                    ui.checkbox(&mut sim.erg_mode, tr(lang, "ERG Mode", "Modo ERG"));
-                    ui.checkbox(&mut sim.micro_variation, tr(lang, "Live Noise", "Variación Real"));
+                    ui.checkbox(&mut sim.erg_mode, t(lang, "settings.erg_mode"));
+                    ui.checkbox(&mut sim.micro_variation, t(lang, "settings.live_noise"));
                 });
                 if sim.erg_mode {
                     let mut erg_w = sim.erg_target_w as f32;
                     if cols[1]
                         .add(
                             egui::Slider::new(&mut erg_w, 60.0..=500.0)
-                                .text(tr(lang, "ERG Target (W)", "Objetivo ERG (W)")),
+                                .text(t(lang, "settings.erg_target")),
                         )
                         .changed()
                     {
@@ -2153,10 +1943,7 @@ fn draw_settings_screen(
             ui.separator();
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui
-                    .button(tr(lang, "Back to Main Menu", "Volver al Menú Principal"))
-                    .clicked()
-                {
+                if ui.button(t(lang, "settings.back_to_main_menu")).clicked() {
                     actions.navigate_to = Some(AppScreen::MainMenu);
                 }
             });
@@ -2237,15 +2024,13 @@ fn draw_head_unit_screen(
     ));
     painter.line_segment([at(0.06, 0.5), at(0.94, 0.5)], Stroke::new(1.0, ink));
 
-    let (pwr_lbl, hr_lbl) = match lang {
-        Language::English => ("POWER", "HEART"),
-        Language::Spanish => ("POTENCIA", "PULSO"),
-    };
+    let pwr_lbl = t(lang, "hud.head_unit.power");
+    let hr_lbl = t(lang, "hud.head_unit.heart");
     let label_font = FontId::proportional((height * 0.085).max(5.0));
     let value_font = FontId::proportional((height * 0.26).max(8.0));
     let fields = [
-        (0.0, pwr_lbl, format!("{:.0}", telemetry.power_w.max(0.0)), "W"),
-        (0.5, hr_lbl, format!("{:.0}", telemetry.heart_rate_bpm.max(0.0)), "BPM"),
+        (0.0, pwr_lbl, format!("{:.0}", telemetry.power_w.max(0.0)), t(lang, "hud.unit_watts")),
+        (0.5, hr_lbl, format!("{:.0}", telemetry.heart_rate_bpm.max(0.0)), t(lang, "hud.head_unit.hr_unit")),
     ];
     for (v0, label, value, unit) in fields {
         painter.text(at(0.08, v0 + 0.06), Align2::LEFT_TOP, label, label_font.clone(), ink);
@@ -2271,7 +2056,49 @@ mod tests {
 
         let detected = Language::detect_os();
         assert!(Language::ALL.contains(&detected));
-        assert_eq!(tr(Language::English, "SETTINGS", "AJUSTES"), "SETTINGS");
-        assert_eq!(tr(Language::Spanish, "SETTINGS", "AJUSTES"), "AJUSTES");
+        assert_eq!(t(Language::English, "menu.settings"), "SETTINGS");
+        assert_eq!(t(Language::Spanish, "menu.settings"), "AJUSTES");
+    }
+
+    #[test]
+    fn all_ui_localized_helpers_resolve_non_empty_strings() {
+        let all_cameras = [
+            CameraMode::MainMenu,
+            CameraMode::GearEditor,
+            CameraMode::Chase,
+            CameraMode::Close,
+            CameraMode::Wide,
+            CameraMode::Side,
+            CameraMode::FirstPerson,
+            CameraMode::ChestPov,
+            CameraMode::FreeOrbit,
+            CameraMode::TurnaroundBack,
+            CameraMode::TurnaroundBack34,
+            CameraMode::TurnaroundFront34,
+        ];
+
+        for lang in Language::ALL {
+            let display = lang.display_name();
+            assert!(!display.trim().is_empty(), "empty display_name for {lang:?}");
+            assert!(!display.starts_with("lang."), "unresolved key in display_name: {display}");
+
+            for biome in BiomeId::ALL {
+                let sub = biome_subtitle_localized(biome, lang);
+                assert!(!sub.trim().is_empty(), "empty subtitle for {biome:?} ({lang:?})");
+                assert!(!sub.starts_with("world."), "unresolved key in subtitle: {sub}");
+
+                let (d, g, s) = biome_stats_localized(biome, lang);
+                for stat in [d, g, s] {
+                    assert!(!stat.trim().is_empty(), "empty stat for {biome:?} ({lang:?})");
+                    assert!(!stat.starts_with("world."), "unresolved key in stat: {stat}");
+                }
+            }
+
+            for cam in all_cameras {
+                let cname = camera_name_localized(cam, lang);
+                assert!(!cname.trim().is_empty(), "empty camera name for {cam:?} ({lang:?})");
+                assert!(!cname.starts_with("camera."), "unresolved key in camera name: {cname}");
+            }
+        }
     }
 }

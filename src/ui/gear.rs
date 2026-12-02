@@ -8,10 +8,11 @@ use crate::customization::{
     WheelStyle, FRAME_SWATCHES, HAIR_SWATCHES, HEADGEAR_SWATCHES, JERSEY_SWATCHES,
     SHORTS_SWATCHES, SKIN_SWATCHES,
 };
+use crate::i18n::t;
 use crate::world::riders::{default_player_profile, RiderProfile};
 
 use super::{
-    draw_back_pill, draw_double_outlined_title, draw_menu_card_frame, draw_outlined_text, tr,
+    draw_back_pill, draw_double_outlined_title, draw_menu_card_frame, draw_outlined_text,
     was_tapped, AppScreen, HudActions, HudState, Language,
 };
 
@@ -36,11 +37,11 @@ fn selected_fill() -> Color32 {
 }
 
 /// Turntable yaw presets relative to the default Gear Editor 3/4 front stance (`yaw_rot = -2.40`).
-const ANGLE_PRESETS: [(&str, &str, f32); 4] = [
-    ("3/4 Front", "3/4 Frontal", 0.0),
-    ("Side", "Lateral", 0.83),
-    ("3/4 Back", "3/4 Trasera", 1.62),
-    ("Back", "Trasera", 2.40),
+const ANGLE_PRESETS: [(&str, f32); 4] = [
+    ("gear.angle.front34", 0.0),
+    ("gear.angle.side", 0.83),
+    ("gear.angle.back34", 1.62),
+    ("gear.angle.back", 2.40),
 ];
 
 fn rgba_to_color32(rgba: [f32; 4]) -> Color32 {
@@ -52,16 +53,13 @@ fn rgba_approx_eq(a: [f32; 4], b: [f32; 4]) -> bool {
     (a[0] - b[0]).abs() < 0.025 && (a[1] - b[1]).abs() < 0.025 && (a[2] - b[2]).abs() < 0.025
 }
 
-fn active_swatch_name<'a>(swatches: &'a [ColorSwatch], current: [f32; 4], lang: Language) -> &'a str {
+fn active_swatch_name(swatches: &[ColorSwatch], current: [f32; 4], lang: Language) -> &'static str {
     for sw in swatches {
         if rgba_approx_eq(sw.rgba, current) {
-            return match lang {
-                Language::English => sw.name_en,
-                Language::Spanish => sw.name_es,
-            };
+            return sw.name(lang);
         }
     }
-    tr(lang, "Custom", "Personalizado")
+    t(lang, "gear.custom_color")
 }
 
 fn shade_color(c: Color32, factor: f32) -> Color32 {
@@ -345,10 +343,7 @@ fn draw_swatch_row(
             );
         }
 
-        let tip = match lang {
-            Language::English => sw.name_en,
-            Language::Spanish => sw.name_es,
-        };
+        let tip = sw.name(lang);
         let resp = resp.on_hover_text(tip);
         if enabled && was_gear_tapped(ui, &resp) {
             picked = Some(sw.rgba);
@@ -1053,8 +1048,8 @@ fn draw_build_slider(
         }
     }
 
-    let t = ((*value).clamp(-1.0, 1.0) + 1.0) * 0.5;
-    let thumb_x = track_min_x + t * track_w;
+    let norm_t = ((*value).clamp(-1.0, 1.0) + 1.0) * 0.5;
+    let thumb_x = track_min_x + norm_t * track_w;
     let center_x = track_min_x + 0.5 * track_w;
 
     let p = ui.painter();
@@ -1112,7 +1107,7 @@ fn draw_build_slider(
     p.text(
         Pos2::new(track_min_x, lbl_y),
         Align2::LEFT_CENTER,
-        tr(lang, "Thin", "Delgado"),
+        t(lang, "gear.build_thin"),
         FontId::new(11.0 * scale, FontFamily::Proportional),
         PARCHMENT,
     );
@@ -1132,7 +1127,7 @@ fn draw_build_slider(
     p.text(
         Pos2::new(track_max_x, lbl_y),
         Align2::RIGHT_CENTER,
-        tr(lang, "Thick", "Robusto"),
+        t(lang, "gear.build_thick"),
         FontId::new(11.0 * scale, FontFamily::Proportional),
         PARCHMENT,
     );
@@ -1145,7 +1140,7 @@ fn draw_body_tab(
     lang: Language,
     scale: f32,
 ) {
-    draw_section_header(ui, tr(lang, "BODY TYPE", "TIPO DE CUERPO"), None, scale);
+    draw_section_header(ui, t(lang, "gear.body_type"), None, scale);
     ui.add_space(4.0 * scale);
 
     // 2 crisp selectable cards: A and B
@@ -1177,14 +1172,10 @@ fn draw_body_tab(
             hair_c,
             jersey_c,
         );
-        let label = match lang {
-            Language::English => bt.label_en(),
-            Language::Spanish => bt.label_es(),
-        };
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 16.0 * scale),
             Align2::CENTER_CENTER,
-            label,
+            bt.label(lang),
             FontId::new(13.0 * scale, FontFamily::Proportional),
             if selected { CREAM } else { PARCHMENT },
         );
@@ -1203,7 +1194,7 @@ fn draw_body_tab(
         p.text(
             Pos2::new(hdr_rect.min.x, hdr_rect.center().y),
             Align2::LEFT_CENTER,
-            tr(lang, "BODY BUILD", "COMPLEXIÓN"),
+            t(lang, "gear.body_build"),
             FontId::new(11.8 * scale, FontFamily::Proportional),
             CREAM,
         );
@@ -1231,7 +1222,7 @@ fn draw_body_tab(
         p.text(
             reset_rect.center(),
             Align2::CENTER_CENTER,
-            tr(lang, "Reset 0", "0"),
+            t(lang, "gear.reset_zero"),
             FontId::new(10.8 * scale, FontFamily::Proportional),
             CREAM,
         );
@@ -1245,7 +1236,7 @@ fn draw_body_tab(
 
     ui.add_space(16.0 * scale);
     let skin_name = active_swatch_name(SKIN_SWATCHES, profile.skin_color, lang);
-    draw_section_header(ui, tr(lang, "SKIN TONE", "TONO DE PIEL"), Some(skin_name), scale);
+    draw_section_header(ui, t(lang, "gear.skin_tone"), Some(skin_name), scale);
     ui.add_space(3.0 * scale);
     if let Some(rgba) = draw_swatch_row(ui, "skin_sw", SKIN_SWATCHES, profile.skin_color, lang, scale, true) {
         profile.skin_color = rgba;
@@ -1255,7 +1246,7 @@ fn draw_body_tab(
 
     ui.add_space(16.0 * scale);
     let hair_name = active_swatch_name(HAIR_SWATCHES, profile.hair_color, lang);
-    draw_section_header(ui, tr(lang, "HAIR COLOR", "COLOR DE PELO"), Some(hair_name), scale);
+    draw_section_header(ui, t(lang, "gear.hair_color"), Some(hair_name), scale);
     ui.add_space(3.0 * scale);
     if let Some(rgba) = draw_swatch_row(ui, "hair_sw", HAIR_SWATCHES, profile.hair_color, lang, scale, true) {
         profile.hair_color = rgba;
@@ -1271,7 +1262,7 @@ fn draw_maillot_tab(
     lang: Language,
     scale: f32,
 ) {
-    draw_section_header(ui, tr(lang, "MAILLOT DESIGN", "DISEÑO DE MAILLOT"), None, scale);
+    draw_section_header(ui, t(lang, "gear.maillot_design"), None, scale);
     ui.add_space(4.0 * scale);
 
     // 2 rows x 3 cols visual pattern cards with live-colored Ligne Claire mini jerseys
@@ -1311,14 +1302,10 @@ fn draw_maillot_tab(
             secondary_c,
             accent_c,
         );
-        let lbl = match lang {
-            Language::English => design.label_en(),
-            Language::Spanish => design.label_es(),
-        };
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 12.5 * scale),
             Align2::CENTER_CENTER,
-            lbl,
+            design.label(lang),
             FontId::new(11.0 * scale, FontFamily::Proportional),
             if selected { CREAM } else { PARCHMENT },
         );
@@ -1329,7 +1316,7 @@ fn draw_maillot_tab(
 
     ui.add_space(12.0 * scale);
     let p_name = active_swatch_name(JERSEY_SWATCHES, profile.jersey_primary, lang);
-    draw_section_header(ui, tr(lang, "PRIMARY COLOR", "COLOR PRINCIPAL"), Some(p_name), scale);
+    draw_section_header(ui, t(lang, "gear.primary_color"), Some(p_name), scale);
     ui.add_space(2.0 * scale);
     if let Some(rgba) = draw_swatch_row(ui, "jersey_pri", JERSEY_SWATCHES, profile.jersey_primary, lang, scale, true) {
         profile.jersey_primary = rgba;
@@ -1339,7 +1326,7 @@ fn draw_maillot_tab(
 
     ui.add_space(10.0 * scale);
     let s_name = active_swatch_name(JERSEY_SWATCHES, profile.jersey_secondary, lang);
-    draw_section_header(ui, tr(lang, "SECONDARY COLOR", "COLOR SECUNDARIO"), Some(s_name), scale);
+    draw_section_header(ui, t(lang, "gear.secondary_color"), Some(s_name), scale);
     ui.add_space(2.0 * scale);
     if let Some(rgba) = draw_swatch_row(ui, "jersey_sec", JERSEY_SWATCHES, profile.jersey_secondary, lang, scale, true) {
         profile.jersey_secondary = rgba;
@@ -1347,7 +1334,7 @@ fn draw_maillot_tab(
 
     ui.add_space(10.0 * scale);
     let a_name = active_swatch_name(JERSEY_SWATCHES, profile.jersey_accent, lang);
-    draw_section_header(ui, tr(lang, "ACCENT COLOR", "COLOR DE ACENTO"), Some(a_name), scale);
+    draw_section_header(ui, t(lang, "gear.accent_color"), Some(a_name), scale);
     ui.add_space(2.0 * scale);
     if let Some(rgba) = draw_swatch_row(ui, "jersey_acc", JERSEY_SWATCHES, profile.jersey_accent, lang, scale, true) {
         profile.jersey_accent = rgba;
@@ -1355,20 +1342,10 @@ fn draw_maillot_tab(
 
     ui.add_space(10.0 * scale);
     let sh_name = active_swatch_name(SHORTS_SWATCHES, profile.shorts_color, lang);
-    draw_section_header(ui, tr(lang, "BIB SHORTS", "CULOTE"), Some(sh_name), scale);
+    draw_section_header(ui, t(lang, "gear.bib_shorts"), Some(sh_name), scale);
     ui.add_space(2.0 * scale);
     if let Some(rgba) = draw_swatch_row(ui, "shorts_col", SHORTS_SWATCHES, profile.shorts_color, lang, scale, true) {
         profile.shorts_color = rgba;
-    }
-}
-
-fn headgear_subtitle(style: HeadgearStyle, lang: Language) -> &'static str {
-    match style {
-        HeadgearStyle::AeroHelmet => tr(lang, "Pro Vented Aero", "Aero Ventilado"),
-        HeadgearStyle::ClassicHelmet => tr(lang, "Endurance Shell", "Carcasa Clásica"),
-        HeadgearStyle::CyclingCap => tr(lang, "Cotton Casquette", "Gorra Ciclista"),
-        HeadgearStyle::TimeTrialHelmet => tr(lang, "Teardrop & Visor", "Contrarreloj Visera"),
-        HeadgearStyle::None => tr(lang, "Hair Only · Open Air", "Solo Pelo · Al Aire"),
     }
 }
 
@@ -1378,7 +1355,7 @@ fn draw_head_tab(
     lang: Language,
     scale: f32,
 ) {
-    draw_section_header(ui, tr(lang, "HEADWEAR STYLE", "ESTILO DE CASCO"), None, scale);
+    draw_section_header(ui, t(lang, "gear.headwear_style"), None, scale);
     ui.add_space(4.0 * scale);
 
     let main_c = rgba_to_color32(profile.helmet_color);
@@ -1421,21 +1398,17 @@ fn draw_head_tab(
             accent_c,
             hair_c,
         );
-        let lbl = match lang {
-            Language::English => style.label_en(),
-            Language::Spanish => style.label_es(),
-        };
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 25.0 * scale),
             Align2::CENTER_CENTER,
-            lbl,
+            style.label(lang),
             FontId::new(12.5 * scale, FontFamily::Proportional),
             if selected { CREAM } else { PARCHMENT },
         );
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 11.0 * scale),
             Align2::CENTER_CENTER,
-            headgear_subtitle(style, lang),
+            style.subtitle(lang),
             FontId::new(10.0 * scale, FontFamily::Proportional),
             if selected { GOLD_RIM } else { MUTED },
         );
@@ -1462,21 +1435,17 @@ fn draw_head_tab(
             accent_c,
             hair_c,
         );
-        let none_lbl = match lang {
-            Language::English => HeadgearStyle::None.label_en(),
-            Language::Spanish => HeadgearStyle::None.label_es(),
-        };
         p.text(
             Pos2::new(none_rect.min.x + 70.0 * scale, none_rect.center().y - 6.5 * scale),
             Align2::LEFT_CENTER,
-            none_lbl,
+            HeadgearStyle::None.label(lang),
             FontId::new(13.0 * scale, FontFamily::Proportional),
             if none_selected { CREAM } else { PARCHMENT },
         );
         p.text(
             Pos2::new(none_rect.min.x + 70.0 * scale, none_rect.center().y + 8.5 * scale),
             Align2::LEFT_CENTER,
-            headgear_subtitle(HeadgearStyle::None, lang),
+            HeadgearStyle::None.subtitle(lang),
             FontId::new(10.5 * scale, FontFamily::Proportional),
             if none_selected { GOLD_RIM } else { MUTED },
         );
@@ -1490,9 +1459,9 @@ fn draw_head_tab(
     let main_right = if has_headgear {
         active_swatch_name(HEADGEAR_SWATCHES, profile.helmet_color, lang)
     } else {
-        tr(lang, "Select headwear first", "Elige un casco primero")
+        t(lang, "gear.select_headwear_first")
     };
-    draw_section_header(ui, tr(lang, "MAIN COLOR", "COLOR PRINCIPAL"), Some(main_right), scale);
+    draw_section_header(ui, t(lang, "gear.main_color"), Some(main_right), scale);
     ui.add_space(3.0 * scale);
     if let Some(rgba) = draw_swatch_row(
         ui,
@@ -1510,9 +1479,9 @@ fn draw_head_tab(
     let acc_right = if has_headgear {
         active_swatch_name(HEADGEAR_SWATCHES, profile.helmet_accent, lang)
     } else {
-        tr(lang, "Disabled", "Desactivado")
+        t(lang, "gear.disabled")
     };
-    draw_section_header(ui, tr(lang, "ACCENT COLOR", "COLOR DE ACENTO"), Some(acc_right), scale);
+    draw_section_header(ui, t(lang, "gear.accent_color"), Some(acc_right), scale);
     ui.add_space(3.0 * scale);
     if let Some(rgba) = draw_swatch_row(
         ui,
@@ -1527,31 +1496,13 @@ fn draw_head_tab(
     }
 }
 
-fn frame_subtitle(style: BikeFrameStyle, lang: Language) -> &'static str {
-    match style {
-        BikeFrameStyle::ClassicRoad => tr(lang, "Balanced Road Geometry", "Geometría Ruta Clásica"),
-        BikeFrameStyle::AeroCarbon => tr(lang, "Deep Bladed Aero Tubes", "Tubos Aero de Carbono"),
-        BikeFrameStyle::GravelAdventure => tr(lang, "Endurance & Flared Bars", "Gravel · Manillar Abierto"),
-        BikeFrameStyle::VintageSteel => tr(lang, "Lugged Retro Steel", "Acero Retro con Racores"),
-    }
-}
-
-fn wheel_subtitle(style: WheelStyle, lang: Language) -> &'static str {
-    match style {
-        WheelStyle::ClassicSpoked => tr(lang, "Alloy Rim · 25mm Road", "Aro Aluminio · 25mm"),
-        WheelStyle::DeepAero => tr(lang, "60mm Carbon Deep Rim", "Perfil Carbono 60mm"),
-        WheelStyle::TriSpoke => tr(lang, "3-Blade Carbon Aero", "3 Aspas de Carbono"),
-        WheelStyle::GravelKnobby => tr(lang, "Tanwall · Knobby Tread", "Flanco Crema · Tacos"),
-    }
-}
-
 fn draw_bike_tab(
     ui: &mut Ui,
     profile: &mut RiderProfile,
     lang: Language,
     scale: f32,
 ) {
-    draw_section_header(ui, tr(lang, "FRAME STYLE", "ESTILO DE CUADRO"), None, scale);
+    draw_section_header(ui, t(lang, "gear.frame_style"), None, scale);
     ui.add_space(4.0 * scale);
 
     let frame_c = rgba_to_color32(profile.frame_color);
@@ -1582,21 +1533,17 @@ fn draw_bike_tab(
             style,
             frame_c,
         );
-        let lbl = match lang {
-            Language::English => style.label_en(),
-            Language::Spanish => style.label_es(),
-        };
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 24.0 * scale),
             Align2::CENTER_CENTER,
-            lbl,
+            style.label(lang),
             FontId::new(12.4 * scale, FontFamily::Proportional),
             if selected { CREAM } else { PARCHMENT },
         );
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 10.5 * scale),
             Align2::CENTER_CENTER,
-            frame_subtitle(style, lang),
+            style.subtitle(lang),
             FontId::new(9.8 * scale, FontFamily::Proportional),
             if selected { GOLD_RIM } else { MUTED },
         );
@@ -1607,14 +1554,14 @@ fn draw_bike_tab(
 
     ui.add_space(12.0 * scale);
     let f_name = active_swatch_name(FRAME_SWATCHES, profile.frame_color, lang);
-    draw_section_header(ui, tr(lang, "FRAME COLOR", "COLOR DEL CUADRO"), Some(f_name), scale);
+    draw_section_header(ui, t(lang, "gear.frame_color"), Some(f_name), scale);
     ui.add_space(2.0 * scale);
     if let Some(rgba) = draw_swatch_row(ui, "frame_col", FRAME_SWATCHES, profile.frame_color, lang, scale, true) {
         profile.frame_color = rgba;
     }
 
     ui.add_space(14.0 * scale);
-    draw_section_header(ui, tr(lang, "WHEEL TYPE", "TIPO DE RUEDAS"), None, scale);
+    draw_section_header(ui, t(lang, "gear.wheel_type"), None, scale);
     ui.add_space(4.0 * scale);
 
     let wheel_h = 84.0 * scale;
@@ -1640,21 +1587,17 @@ fn draw_bike_tab(
             scale,
             style,
         );
-        let lbl = match lang {
-            Language::English => style.label_en(),
-            Language::Spanish => style.label_es(),
-        };
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 24.0 * scale),
             Align2::CENTER_CENTER,
-            lbl,
+            style.label(lang),
             FontId::new(12.4 * scale, FontFamily::Proportional),
             if selected { CREAM } else { PARCHMENT },
         );
         p.text(
             Pos2::new(card_rect.center().x, card_rect.max.y - 10.5 * scale),
             Align2::CENTER_CENTER,
-            wheel_subtitle(style, lang),
+            style.subtitle(lang),
             FontId::new(9.8 * scale, FontFamily::Proportional),
             if selected { GOLD_RIM } else { MUTED },
         );
@@ -1779,7 +1722,7 @@ pub(super) fn draw_gear_screen(
             draw_double_outlined_title(
                 ui.painter(),
                 Pos2::new(title_x, title_y),
-                tr(lang, "GEAR", "EQUIPO"),
+                t(lang, "menu.gear"),
                 42.0 * scale,
                 Color32::from_rgb(36, 36, 30),
                 Color32::from_rgb(245, 242, 234),
@@ -1850,16 +1793,10 @@ pub(super) fn draw_gear_screen(
                     active,
                     scale,
                 );
-                let lbl = match tab {
-                    GearTab::Body => tr(lang, "BODY", "CUERPO"),
-                    GearTab::Maillot => tr(lang, "MAILLOT", "MAILLOT"),
-                    GearTab::Head => tr(lang, "HEAD", "CABEZA"),
-                    GearTab::Bike => tr(lang, "BIKE", "BICI"),
-                };
                 p.text(
                     Pos2::new(tr_rect.center().x, tr_rect.max.y - 11.0 * scale),
                     Align2::CENTER_CENTER,
-                    lbl,
+                    tab.label(lang),
                     FontId::new(11.0 * scale, FontFamily::Proportional),
                     if active { CREAM } else { PARCHMENT },
                 );
@@ -1919,7 +1856,7 @@ pub(super) fn draw_gear_screen(
                 ui,
                 rand_rect,
                 "gear_btn_randomize",
-                tr(lang, "Randomize", "Aleatorio"),
+                t(lang, "gear.randomize"),
                 true,
                 scale,
             ) {
@@ -1929,7 +1866,7 @@ pub(super) fn draw_gear_screen(
                 ui,
                 reset_rect,
                 "gear_btn_reset",
-                tr(lang, "Reset Defaults", "Restablecer"),
+                t(lang, "gear.reset_defaults"),
                 false,
                 scale,
             ) {
@@ -1963,7 +1900,7 @@ pub(super) fn draw_gear_screen(
                 p,
                 hint_c,
                 Align2::CENTER_CENTER,
-                tr(lang, "Drag to rotate 360°", "Arrastra para girar 360°"),
+                t(lang, "gear.drag_to_rotate"),
                 FontId::new(11.5 * scale, FontFamily::Proportional),
                 CREAM,
                 INK,
@@ -1996,7 +1933,7 @@ pub(super) fn draw_gear_screen(
             );
             draw_menu_card_frame(ui.painter(), bar_rect, false, (12.0 * scale) as u8);
 
-            for (idx, &(lbl_en, lbl_es, yaw)) in ANGLE_PRESETS.iter().enumerate() {
+            for (idx, &(lbl_key, yaw)) in ANGLE_PRESETS.iter().enumerate() {
                 let r = Rect::from_min_size(
                     Pos2::new(
                         bar_rect.min.x + pad + idx as f32 * (btn_w + btn_gap),
@@ -2027,7 +1964,7 @@ pub(super) fn draw_gear_screen(
                 p.text(
                     r.center(),
                     Align2::CENTER_CENTER,
-                    tr(lang, lbl_en, lbl_es),
+                    t(lang, lbl_key),
                     FontId::new(11.5 * scale, FontFamily::Proportional),
                     if active { CREAM } else { PARCHMENT },
                 );
@@ -2082,5 +2019,21 @@ mod tests {
         assert_eq!(profile.jersey_design, def.jersey_design);
         assert_eq!(profile.headgear_style, def.headgear_style);
         assert_eq!(hud.gear_preview_yaw, 0.0);
+    }
+
+    #[test]
+    fn angle_presets_and_swatch_names_resolve_localized() {
+        for lang in Language::ALL {
+            for &(key, _) in &ANGLE_PRESETS {
+                let lbl = t(lang, key);
+                assert!(!lbl.trim().is_empty(), "empty label for {key} ({lang:?})");
+                assert_ne!(lbl, key, "unresolved key {key} ({lang:?})");
+            }
+            let custom = active_swatch_name(FRAME_SWATCHES, [0.123, 0.456, 0.789, 1.0], lang);
+            assert!(!custom.trim().is_empty());
+            assert_ne!(custom, "gear.custom_color");
+            let matched = active_swatch_name(FRAME_SWATCHES, FRAME_SWATCHES[0].rgba, lang);
+            assert_eq!(matched, FRAME_SWATCHES[0].name(lang));
+        }
     }
 }
