@@ -47,6 +47,7 @@ All AI coding agents and contributors must follow these rules whenever modifying
   - **1-Pixel Razor-Sharp Ink Outlines:** Computed in screen space (`src/shaders/post.wgsl`) using 1-pixel forward differences (`right` and `down` neighbors only) across linearized hardware depth, per-object IDs, and architectural-only normal creases.
   - **No Terrain or Avatar Facet Lines:** `crease_sensitivity` must be `0.0` on terrain, roads, rocks, foliage, and cyclists so low-poly triangles never show internal wireframe facet lines. Only architectural buildings use `crease_sensitivity > 0.0`.
   - **Stepped Cel-Shading & Warm Atmospheric Palette:** Clean 2-band/3-band stepped sun lighting with warm golden sunlight, cool slate-blue shadow tinting, and distance exponential haze. No glossy PBR specular noise or neon sci-fi UI clutter.
+  - **No Technology or Art-Style Jargon in User-Facing Copy:** Never mention `Ligne Claire`, `Rust`, `WebGPU`, `WASM`, `wgpu`, `navigator.gpu`, or other technology/art-style names anywhere in user-facing UI, HTML (`index.html`), meta descriptions, loading screens, settings labels, or error messages. Users do not care about the engine or art-style name — keep all user-facing copy as simple and plain-language as possible (e.g. `"Indoor cycling"` as the app description, `"Outline Weight"` / `"Grosor de Trazo"` in Settings, and plain-language browser compatibility messages).
 
 ---
 
@@ -139,3 +140,5 @@ Every 3D mesh vertex is strictly **24 bytes** (`#[repr(C)]`):
    - **Bottom Action Pill:** Buttons are `Take Screenshot`, `Settings`, and `Camera View`.
 3. **Zero-Cadence Power Heuristic (`src/physics.rs`):**
    - Some indoor smart trainers transmit power (`power_w > 0`) but always report `cadence_rpm == 0`. `step_physics` uses `estimate_cadence_from_power(power_w, speed_mps)` whenever `cadence_rpm <= 0.5 && power_w > 5.0` so the cyclist's legs and cranks always animate realistically.
+4. **No Technology or Art-Style Jargon in User-Facing Copy:**
+   - Never expose `Ligne Claire`, `Rust`, `WebGPU`, `WASM`, `wgpu`, `navigator.gpu`, or similar technical/art-style terms anywhere in user-facing UI (`src/ui/`), web pages (`index.html`), `<meta name="description">`, loading overlays, settings labels, or error messages. Keep every user-facing string simple, plain-language, and cyclist-focused (e.g. `"Indoor cycling"`, `"Outline Weight"` / `"Grosor de Trazo"`, `"Loading…"` / `"Cargando…"`).

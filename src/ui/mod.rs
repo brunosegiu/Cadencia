@@ -2009,8 +2009,8 @@ fn draw_settings_screen(
                 cols[0].label(
                     egui::RichText::new(tr(
                         lang,
-                        "Ligne Claire Ink Outline Weight",
-                        "Grosor de Trazo Ligne Claire",
+                        "Outline Weight",
+                        "Grosor de Trazo",
                     ))
                     .color(Color32::from_rgb(224, 218, 206)),
                 );

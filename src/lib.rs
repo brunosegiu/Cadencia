@@ -500,7 +500,7 @@ impl WindowGpuState {
         #[cfg(target_arch = "wasm32")]
         if !web_has_webgpu() {
             return Err(
-                "WebGPU is not available in this browser. Open Cadencia in a WebGPU-capable browser (Chrome, Edge, Safari 26+, or Firefox 141+) with hardware acceleration enabled."
+                "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
                     .to_owned(),
             );
         }
@@ -516,7 +516,20 @@ impl WindowGpuState {
 
         let surface = instance
             .create_surface(window.clone())
-            .map_err(|e| format!("Failed to create GPU surface: {e}"))?;
+            .map_err(|e| {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
+                        "Failed to create graphics surface: {e}"
+                    )));
+                    "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
+                        .to_owned()
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    format!("Failed to create GPU surface: {e}")
+                }
+            })?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -526,9 +539,18 @@ impl WindowGpuState {
             })
             .await
             .map_err(|e| {
-                format!(
-                    "No compatible WebGPU graphics adapter found ({e}). Ensure WebGPU and hardware acceleration are enabled."
-                )
+                #[cfg(target_arch = "wasm32")]
+                {
+                    web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
+                        "No compatible graphics adapter found: {e}"
+                    )));
+                    "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
+                        .to_owned()
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    format!("No compatible graphics adapter found ({e}).")
+                }
             })?;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -538,7 +560,20 @@ impl WindowGpuState {
                 ..Default::default()
             })
             .await
-            .map_err(|e| format!("Failed to initialize GPU device: {e}"))?;
+            .map_err(|e| {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
+                        "Failed to initialize graphics device: {e}"
+                    )));
+                    "This browser cannot display the 3D view. Please try an updated version of Chrome, Edge, Safari, or Firefox with hardware acceleration enabled."
+                        .to_owned()
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    format!("Failed to initialize GPU device: {e}")
+                }
+            })?;
 
         let max_dim = device.limits().max_texture_dimension_2d.max(1);
         let size_after = window.inner_size();
